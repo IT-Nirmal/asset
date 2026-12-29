@@ -243,6 +243,67 @@ function ITAMApp() {
     }
   }, []);
 
+  // Lightweight notifications-only refresh & mutation handlers
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const val = await api.getNotifications();
+      setNotifications(Array.isArray(val) ? val : val?.data || []);
+    } catch (err) {
+      console.warn('Notification refresh error:', err);
+    }
+  }, []);
+
+  const handleMarkNotificationRead = useCallback(
+    async (notifId) => {
+      if (!notifId) return;
+      let prevState = [];
+      setNotifications((prev) => {
+        prevState = prev;
+        return prev.map((n) => (String(n._id || n.id) === String(notifId) ? { ...n, read: true } : n));
+      });
+      try {
+        await api.markNotificationRead(notifId);
+      } catch (err) {
+        setNotifications(prevState);
+        toast.error(err.message || 'Failed to mark notification as read');
+      }
+    },
+    [toast]
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    let prevState = [];
+    setNotifications((prev) => {
+      prevState = prev;
+      return prev.map((n) => ({ ...n, read: true }));
+    });
+    try {
+      await api.markAllNotificationsRead();
+      toast.success('All notifications marked as read');
+    } catch (err) {
+      setNotifications(prevState);
+      toast.error(err.message || 'Failed to mark all notifications as read');
+    }
+  }, [toast]);
+
+  const handleDeleteNotification = useCallback(
+    async (notifId) => {
+      if (!notifId) return;
+      let prevState = [];
+      setNotifications((prev) => {
+        prevState = prev;
+        return prev.filter((n) => String(n._id || n.id) !== String(notifId));
+      });
+      try {
+        await api.deleteNotification(notifId);
+      } catch (err) {
+        setNotifications(prevState);
+        toast.error(err.message || 'Failed to delete notification');
+      }
+    },
+    [toast]
+  );
+
   useEffect(() => {
     loadData();
     const interval = setInterval(() => {
@@ -253,8 +314,16 @@ function ITAMApp() {
         })
         .catch(() => {});
     }, 20000);
-    return () => clearInterval(interval);
-  }, [loadData, activePlant]);
+    const notifInterval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        refreshNotifications();
+      }
+    }, 60000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(notifInterval);
+    };
+  }, [loadData, refreshNotifications, activePlant]);
 
   // Counts by category for sidebar badges
   const countsByCategory = useMemo(() => {
@@ -488,6 +557,10 @@ function ITAMApp() {
       onOpenAddAsset={() => setActivePage('asset-add')}
       onOpenBulkInward={() => setShowBulkImportModal(true)}
       notifications={notifications}
+      onMarkNotificationRead={handleMarkNotificationRead}
+      onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+      onDeleteNotification={handleDeleteNotification}
+      onRefreshNotifications={refreshNotifications}
       dbConnected={dbConnected}
       sidebarOpen={sidebarOpen}
       onToggleSidebar={toggleSidebar}

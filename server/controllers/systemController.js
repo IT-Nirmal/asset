@@ -1328,7 +1328,7 @@ export const markNotificationRead = async (req, res) => {
     if (!allowed) {
       return res.status(403).json({ success: false, message: 'Forbidden: You cannot modify this notification.' });
     }
-    await Notification.findByIdAndUpdate(req.params.id, { read: true });
+    await Notification.findByIdAndUpdate(req.params.id, { $set: { read: true } });
     res.status(200).json({ success: true, message: 'Notification marked as read' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

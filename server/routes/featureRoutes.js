@@ -364,6 +364,7 @@ router.post('/inter-plant-transfers', authenticateToken, requireSuperAdmin, asyn
         title: 'Asset Transferred Out (Inter-Plant)',
         message: `${asset.assetNo || asset.sr} moved to ${targetSite} under Gate Pass ${gatePassNo}.`,
         type: 'assignment',
+        link: 'asset-transfer',
         recipientRole: 'Admin',
       }),
       Notification.create({
@@ -371,6 +372,7 @@ router.post('/inter-plant-transfers', authenticateToken, requireSuperAdmin, asyn
         title: 'Asset Received (Inter-Plant)',
         message: `${asset.assetNo || asset.sr} received from ${sourceSite} stock under Gate Pass ${gatePassNo}.`,
         type: 'assignment',
+        link: 'asset-transfer',
         recipientRole: 'Admin',
       }),
     ]);

@@ -10,6 +10,10 @@ import {
   Download,
   SlidersHorizontal,
   RotateCcw,
+  Image as ImageIcon,
+  LayoutGrid,
+  Search,
+  Scissors,
 } from 'lucide-react';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
@@ -20,10 +24,13 @@ import {
   buildUserAssetsOnlyQrText,
   getUserAssignedAssetsForAsset,
 } from '../../utils/inventoryQr';
-
-// Keep generated download names filesystem-friendly across browsers/OSes.
-const toSafeFileName = (value) =>
-  String(value || 'asset').replace(/[^a-zA-Z0-9_-]/g, '_');
+import {
+  renderStickerToCanvas,
+  renderMultiStickerSheetCanvas,
+  renderA4SixStickerPageCanvas,
+  downloadCanvasAsPng,
+  toSafeFileName,
+} from '../../utils/stickerCanvas';
 
 // Preview barcode settings are kept separate from the higher-resolution PNG settings.
 const getPreviewBarcodeOptions = (labelSize) => ({
@@ -41,9 +48,9 @@ const getPreviewBarcodeOptions = (labelSize) => ({
 
 // Default sticker dimensions per preset (px at 96 CSS dpi)
 const STICKER_PRESETS = {
-  standard: { width: 310, height: 150, qrSize: 82, headerLogoHeight: 18 },
-  wide: { width: 370, height: 195, qrSize: 104, headerLogoHeight: 18 },
-  mini: { width: 250, height: 105, qrSize: 58, headerLogoHeight: 13 },
+  standard: { width: 390, height: 220, qrSize: 162, headerLogoHeight: 20 },
+  wide: { width: 460, height: 270, qrSize: 196, headerLogoHeight: 22 },
+  mini: { width: 300, height: 145, qrSize: 98, headerLogoHeight: 14 },
 };
 
 const toApproxInches = (px) => (px / 96).toFixed(2);
@@ -67,6 +74,24 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
   const [qrEcl, setQrEcl] = useState('M');
   const [qrError, setQrError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // Single vs Multi-Sticker Sheet PNG state
+  const [modalTab, setModalTab] = useState('single'); // 'single' | 'sheet'
+  const [sheetSource, setSheetSource] = useState('copies'); // 'copies' | 'multi'
+  const [sheetCopies, setSheetCopies] = useState(6);
+  const [sheetLayout, setSheetLayout] = useState('a4_6'); // 'a4_6' (2x3 per A4 page) | 'grid'
+  const [sheetCols, setSheetCols] = useState(2);
+  const [sheetRows, setSheetRows] = useState(0); // 0 = Auto rows (all on 1 sheet)
+  const [sheetPageIndex, setSheetPageIndex] = useState(0);
+  const [showCutGuides, setShowCutGuides] = useState(true);
+  const [sheetSearch, setSheetSearch] = useState('');
+  const [selectedAssetIds, setSelectedAssetIds] = useState(() =>
+    asset ? [String(asset._id || asset.id || asset.assetNo)] : []
+  );
+  const [sheetPreviewUrl, setSheetPreviewUrl] = useState('');
+  const [downloadingPng, setDownloadingPng] = useState(false);
+  const [downloadingSheet, setDownloadingSheet] = useState(false);
+  const [printingSheet, setPrintingSheet] = useState(false);
 
   const effectivePreset = STICKER_PRESETS[labelSize] || STICKER_PRESETS.standard;
   const stickerWidth = labelSize === 'custom' ? customWidth : effectivePreset.width;
@@ -172,8 +197,8 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
     setQrError('');
 
     const opts = {
-      scale: 6,
-      margin: 2,
+      scale: 8,
+      margin: 1,
       errorCorrectionLevel: 'M',
       color: {
         dark: '#000000',
@@ -208,8 +233,158 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
 
   if (!asset) return null;
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    if (modalTab !== 'sheet') {
+      window.print();
+      return;
+    }
+
+    if (!sheetAssets.length) return;
+    setPrintingSheet(true);
+    try {
+      const pageDataUrls = [];
+      if (sheetLayout === 'a4_6') {
+        for (let i = 0; i < sheetAssets.length; i += 6) {
+          const chunk = sheetAssets.slice(i, i + 6);
+          const canvas = await renderA4SixStickerPageCanvas({
+            assets: chunk,
+            allAssets,
+            showCutGuides,
+            codeType,
+            barcodeSource,
+            qrMode,
+            labelSize,
+            width: stickerWidth,
+            height: stickerHeight,
+            qrSize: qrDisplaySize,
+            dpi: 240,
+          });
+          pageDataUrls.push(canvas.toDataURL('image/png'));
+        }
+      } else {
+        const perPage = sheetRows > 0 ? sheetCols * sheetRows : sheetAssets.length;
+        for (let i = 0; i < sheetAssets.length; i += Math.max(1, perPage)) {
+          const chunk = sheetAssets.slice(i, i + Math.max(1, perPage));
+          const canvas = await renderMultiStickerSheetCanvas({
+            assets: chunk,
+            allAssets,
+            columns: sheetCols,
+            showCutGuides,
+            codeType,
+            barcodeSource,
+            qrMode,
+            labelSize,
+            width: stickerWidth,
+            height: stickerHeight,
+            qrSize: qrDisplaySize,
+            scale: 3,
+          });
+          pageDataUrls.push(canvas.toDataURL('image/png'));
+        }
+      }
+
+      // Print using a dedicated hidden iframe so popup blockers never interfere
+      // and SPA modal chrome never leaks onto the printed sticker sheet.
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentWindow?.document;
+      if (!doc) {
+        document.body.removeChild(iframe);
+        window.print();
+        return;
+      }
+
+      const pagesHtml = pageDataUrls
+        .map(
+          (url, idx) =>
+            `<div class="print-page${idx < pageDataUrls.length - 1 ? ' page-break' : ''}"><img src="${url}" alt="Sticker Sheet Page ${idx + 1}" /></div>`
+        )
+        .join('');
+
+      doc.open();
+      doc.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Print Sticker Sheet (${sheetAssets.length})</title>
+    <style>
+      @page { size: A4 portrait; margin: ${sheetLayout === 'a4_6' ? '0' : '6mm'}; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+      }
+      .print-page {
+        width: 100%;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+      }
+      .page-break {
+        page-break-after: always;
+        break-after: page;
+      }
+      img {
+        display: block;
+        width: ${sheetLayout === 'a4_6' ? '210mm' : '100%'};
+        height: ${sheetLayout === 'a4_6' ? '297mm' : 'auto'};
+        max-width: 100%;
+        object-fit: contain;
+        image-rendering: crisp-edges;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    </style>
+  </head>
+  <body>${pagesHtml}</body>
+</html>`);
+      doc.close();
+
+      const imgs = Array.from(doc.querySelectorAll('img'));
+      const waitForImages = Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((resolve) => {
+                img.onload = resolve;
+                img.onerror = resolve;
+              })
+        )
+      );
+
+      await waitForImages;
+      const win = iframe.contentWindow;
+      if (!win) return;
+      const cleanup = () => {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 500);
+      };
+      win.addEventListener?.('afterprint', cleanup, { once: true });
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+        } finally {
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 60000);
+        }
+      }, 100);
+    } catch (err) {
+      console.error('Multi-sticker print error:', err);
+      window.print();
+    } finally {
+      setPrintingSheet(false);
+    }
   };
 
   const handleCopyTag = async () => {
@@ -282,6 +457,245 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
       a.download = `QR_${toSafeFileName(assetTag)}.png`;
       a.click();
     }
+  };
+
+  // Resolve assets list for Multi-Sticker Sheet
+  const getAssetKey = (a) => String(a?._id || a?.id || a?.assetNo || a?.sr || '');
+  const sheetCandidateAssets = useMemo(() => {
+    const baseList = Array.isArray(allAssets) && allAssets.length > 0 ? allAssets : [asset];
+    const q = sheetSearch.trim().toLowerCase();
+    if (!q) return baseList.slice(0, 40);
+    return baseList
+      .filter((item) =>
+        [item.assetNo, item.sr, item.make, item.model, item.userName, item.department, item.deviceType]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 40);
+  }, [allAssets, asset, sheetSearch]);
+
+  const sheetAssets = useMemo(() => {
+    if (sheetSource === 'copies') {
+      const count = Math.max(1, Math.min(24, Number(sheetCopies) || 1));
+      return Array.from({ length: count }, () => asset);
+    }
+    const baseList = Array.isArray(allAssets) && allAssets.length > 0 ? allAssets : [asset];
+    const map = new Map(baseList.map((a) => [getAssetKey(a), a]));
+    const picked = selectedAssetIds.map((id) => map.get(id)).filter(Boolean);
+    return picked.length > 0 ? picked : [asset];
+  }, [sheetSource, sheetCopies, selectedAssetIds, allAssets, asset]);
+
+  const customPerPage = sheetRows > 0 ? Math.max(1, sheetCols * sheetRows) : 0;
+  const sheetTotalPages =
+    sheetLayout === 'a4_6'
+      ? Math.max(1, Math.ceil(sheetAssets.length / 6))
+      : customPerPage > 0
+        ? Math.max(1, Math.ceil(sheetAssets.length / customPerPage))
+        : 1;
+  const safeSheetPage = Math.min(sheetPageIndex, sheetTotalPages - 1);
+
+  // Live preview generation for Multi-Sticker Sheet
+  useEffect(() => {
+    if (modalTab !== 'sheet' || !asset) return;
+    let cancelled = false;
+    setSheetPreviewUrl('');
+    const timer = setTimeout(() => {
+      const renderPromise =
+        sheetLayout === 'a4_6'
+          ? renderA4SixStickerPageCanvas({
+              assets: sheetAssets.slice(safeSheetPage * 6, safeSheetPage * 6 + 6),
+              allAssets,
+              showCutGuides,
+              codeType,
+              barcodeSource,
+              qrMode,
+              labelSize,
+              width: stickerWidth,
+              height: stickerHeight,
+              qrSize: qrDisplaySize,
+              dpi: 110,
+            })
+          : renderMultiStickerSheetCanvas({
+              assets:
+                customPerPage > 0
+                  ? sheetAssets.slice(safeSheetPage * customPerPage, (safeSheetPage + 1) * customPerPage)
+                  : sheetAssets.slice(0, 24),
+              allAssets,
+              columns: sheetCols,
+              showCutGuides,
+              codeType,
+              barcodeSource,
+              qrMode,
+              labelSize,
+              width: stickerWidth,
+              height: stickerHeight,
+              qrSize: qrDisplaySize,
+              scale: 1.15,
+            });
+
+      renderPromise
+        .then((canvas) => {
+          if (!cancelled) setSheetPreviewUrl(canvas.toDataURL('image/png'));
+        })
+        .catch((err) => console.error('Sheet preview error:', err));
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    modalTab,
+    sheetAssets,
+    sheetLayout,
+    safeSheetPage,
+    sheetCols,
+    sheetRows,
+    customPerPage,
+    showCutGuides,
+    codeType,
+    barcodeSource,
+    qrMode,
+    labelSize,
+    stickerWidth,
+    stickerHeight,
+    qrDisplaySize,
+    allAssets,
+    asset,
+  ]);
+
+  const handleDownloadFullStickerPng = async () => {
+    setDownloadingPng(true);
+    try {
+      const canvas = await renderStickerToCanvas({
+        asset,
+        allAssets,
+        codeType,
+        barcodeSource,
+        qrMode,
+        labelSize,
+        width: stickerWidth,
+        height: stickerHeight,
+        qrSize: qrDisplaySize,
+        scale: 3,
+      });
+      await downloadCanvasAsPng(canvas, `Sticker_${codeType.toUpperCase()}_${toSafeFileName(assetTag)}.png`);
+    } catch (err) {
+      console.error('Full sticker PNG download error:', err);
+    } finally {
+      setDownloadingPng(false);
+    }
+  };
+
+  const handleDownloadSheetPng = async () => {
+    if (!sheetAssets.length) return;
+    setDownloadingSheet(true);
+    try {
+      if (sheetLayout === 'a4_6') {
+        const totalPages = Math.ceil(sheetAssets.length / 6);
+        for (let p = 0; p < totalPages; p++) {
+          const chunk = sheetAssets.slice(p * 6, p * 6 + 6);
+          const canvas = await renderA4SixStickerPageCanvas({
+            assets: chunk,
+            allAssets,
+            showCutGuides,
+            codeType,
+            barcodeSource,
+            qrMode,
+            labelSize,
+            width: stickerWidth,
+            height: stickerHeight,
+            qrSize: qrDisplaySize,
+            dpi: 240,
+          });
+          const suffix = totalPages > 1 ? `_Page${p + 1}of${totalPages}` : '';
+          const base =
+            sheetSource === 'copies'
+              ? `A4_6Stickers_${toSafeFileName(assetTag)}_x${sheetAssets.length}${suffix}.png`
+              : `A4_6Stickers_${sheetAssets.length}_Assets${suffix}.png`;
+          await downloadCanvasAsPng(canvas, base);
+          if (totalPages > 1 && p < totalPages - 1) {
+            await new Promise((r) => setTimeout(r, 220));
+          }
+        }
+      } else {
+        const perPage = customPerPage > 0 ? customPerPage : sheetAssets.length;
+        const totalPages = Math.max(1, Math.ceil(sheetAssets.length / Math.max(1, perPage)));
+        for (let p = 0; p < totalPages; p++) {
+          const chunk = sheetAssets.slice(p * perPage, (p + 1) * perPage);
+          const canvas = await renderMultiStickerSheetCanvas({
+            assets: chunk,
+            allAssets,
+            columns: sheetCols,
+            showCutGuides,
+            codeType,
+            barcodeSource,
+            qrMode,
+            labelSize,
+            width: stickerWidth,
+            height: stickerHeight,
+            qrSize: qrDisplaySize,
+            scale: 2.5,
+          });
+          const suffix = totalPages > 1 ? `_Page${p + 1}of${totalPages}` : '';
+          const label =
+            sheetSource === 'copies'
+              ? `StickerSheet_${sheetCols}col_${toSafeFileName(assetTag)}_x${sheetAssets.length}${suffix}.png`
+              : `StickerSheet_${sheetCols}col_${sheetAssets.length}_Assets${suffix}.png`;
+          await downloadCanvasAsPng(canvas, label);
+          if (totalPages > 1 && p < totalPages - 1) {
+            await new Promise((r) => setTimeout(r, 220));
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Sheet PNG download error:', err);
+    } finally {
+      setDownloadingSheet(false);
+    }
+  };
+
+  const handleDownloadIndividualPngs = async () => {
+    const unique = [];
+    const seen = new Set();
+    for (const a of sheetAssets) {
+      const k = getAssetKey(a);
+      if (!seen.has(k)) {
+        seen.add(k);
+        unique.push(a);
+      }
+    }
+    setDownloadingSheet(true);
+    try {
+      for (const a of unique.slice(0, 15)) {
+        const canvas = await renderStickerToCanvas({
+          asset: a,
+          allAssets,
+          codeType,
+          barcodeSource,
+          qrMode,
+          labelSize,
+          width: stickerWidth,
+          height: stickerHeight,
+          qrSize: qrDisplaySize,
+          scale: 3,
+        });
+        await downloadCanvasAsPng(canvas, `Sticker_${codeType.toUpperCase()}_${toSafeFileName(a.assetNo || a.sr)}.png`);
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    } catch (err) {
+      console.error('Individual sticker download error:', err);
+    } finally {
+      setDownloadingSheet(false);
+    }
+  };
+
+  const toggleAssetForSheet = (target) => {
+    const key = getAssetKey(target);
+    setSelectedAssetIds((prev) =>
+      prev.includes(key) ? (prev.length > 1 ? prev.filter((id) => id !== key) : prev) : [...prev, key]
+    );
   };
 
   return createPortal(
@@ -359,6 +773,22 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
+
+          .multi-sheet-print-area {
+            border: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            max-height: none !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+          }
+          .multi-sheet-print-area img {
+            box-shadow: none !important;
+            max-width: 100% !important;
+            height: auto !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
         }
       `}</style>
 
@@ -366,7 +796,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
         className="modal-dialog print-modal-dialog"
         onClick={(e) => e.stopPropagation()}
         style={{
-          maxWidth: '580px',
+          maxWidth: modalTab === 'sheet' ? '860px' : '680px',
           width: '95vw',
           maxHeight: 'calc(100vh - 2.5rem)',
           margin: 'auto',
@@ -377,6 +807,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
+          transition: 'max-width 0.2s ease',
         }}
       >
         {/* Modal Header */}
@@ -450,6 +881,65 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
             minHeight: 0,
           }}
         >
+          {/* Mode Tabs: Single Sticker vs Multi-Sticker Sheet */}
+          <div
+            className="label-controls-bar no-print"
+            style={{
+              display: 'flex',
+              gap: '0.4rem',
+              padding: '0.3rem',
+              borderRadius: '8px',
+              backgroundColor: 'var(--bg-surface-elevated, #e2e8f0)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setModalTab('single')}
+              style={{
+                flex: 1,
+                padding: '0.38rem 0.65rem',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                backgroundColor: modalTab === 'single' ? 'var(--bg-surface, #ffffff)' : 'transparent',
+                color: modalTab === 'single' ? 'var(--primary, #0284c7)' : 'var(--text-secondary)',
+                boxShadow: modalTab === 'single' ? '0 1px 3px rgba(15,23,42,0.12)' : 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.35rem',
+              }}
+            >
+              <ImageIcon size={14} />
+              <span>Single Sticker</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('sheet')}
+              style={{
+                flex: 1,
+                padding: '0.38rem 0.65rem',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                backgroundColor: modalTab === 'sheet' ? 'var(--bg-surface, #ffffff)' : 'transparent',
+                color: modalTab === 'sheet' ? 'var(--primary, #0284c7)' : 'var(--text-secondary)',
+                boxShadow: modalTab === 'sheet' ? '0 1px 3px rgba(15,23,42,0.12)' : 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.35rem',
+              }}
+            >
+              <LayoutGrid size={14} />
+              <span>Multi-Sticker Sheet PNG</span>
+            </button>
+          </div>
+
           {/* Controls Bar 1: Code Format & Source / QR Payload */}
           <div
             className="label-controls-bar no-print"
@@ -753,7 +1243,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.35rem' }}>
+            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={handleCopyTag}
@@ -762,18 +1252,29 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                 style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}
               >
                 {copied ? <Check size={12} style={{ color: '#21df80' }} /> : <Copy size={12} />}
-                <span>{copied ? 'Copied' : codeType === 'qr' ? 'Copy QR Text' : 'Copy'}</span>
+                <span>{copied ? 'Copied' : codeType === 'qr' ? 'Copy QR' : 'Copy'}</span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadCode}
                 disabled={codeType === 'qr' && !qrDataUrl}
                 className="btn btn-outline btn-xs"
-                title={`Download high-resolution ${codeType === 'barcode' ? 'Barcode' : 'QR Code'} PNG`}
+                title={`Download bare ${codeType === 'barcode' ? 'Barcode' : 'QR Code'} image`}
                 style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}
               >
                 <Download size={12} />
-                <span>{codeType === 'barcode' ? 'Barcode PNG' : 'QR PNG'}</span>
+                <span>{codeType === 'barcode' ? 'Code PNG' : 'QR Only'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadFullStickerPng}
+                disabled={downloadingPng || (codeType === 'qr' && !qrDataUrl)}
+                className="btn btn-primary btn-xs"
+                title="Download complete styled sticker (border, header, code, S/N, model) as 3× crisp PNG"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 700 }}
+              >
+                <ImageIcon size={12} />
+                <span>{downloadingPng ? 'Rendering…' : 'Sticker PNG'}</span>
               </button>
             </div>
           </div>
@@ -826,7 +1327,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                     <input
                       type="range"
                       min={220}
-                      max={480}
+                      max={600}
                       step={5}
                       value={stickerWidth}
                       onChange={(e) => handleCustomDimension(setCustomWidth, Number(e.target.value))}
@@ -844,7 +1345,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                     <input
                       type="range"
                       min={95}
-                      max={300}
+                      max={400}
                       step={5}
                       value={stickerHeight}
                       onChange={(e) => handleCustomDimension(setCustomHeight, Number(e.target.value))}
@@ -863,7 +1364,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                       <input
                         type="range"
                         min={52}
-                        max={180}
+                        max={280}
                         step={2}
                         value={qrDisplaySize}
                         onChange={(e) => handleCustomDimension(setCustomQrSize, Number(e.target.value))}
@@ -897,7 +1398,341 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
             </div>
           )}
 
-          {/* Sticker Live Preview Box */}
+          {/* Multi-Sticker Sheet Builder OR Single Sticker Live Preview */}
+          {modalTab === 'sheet' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {/* Sheet Configuration Bar */}
+              <div
+                className="no-print"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.6rem',
+                  padding: '0.65rem 0.8rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-surface-raised, #f8fafc)',
+                  border: '1px solid var(--border-default, #e2e8f0)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSheetSource('copies')}
+                    className={`btn btn-xs ${sheetSource === 'copies' ? 'btn-primary' : 'btn-outline'}`}
+                  >
+                    Copies of #{assetTag}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSheetSource('multi')}
+                    className={`btn btn-xs ${sheetSource === 'multi' ? 'btn-primary' : 'btn-outline'}`}
+                  >
+                    Multiple Assets ({selectedAssetIds.length})
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', fontSize: '0.73rem' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    <span>Layout:</span>
+                    <select
+                      value={sheetLayout}
+                      onChange={(e) => {
+                        setSheetLayout(e.target.value);
+                        setSheetPageIndex(0);
+                      }}
+                      className="input-field"
+                      style={{ height: '26px', width: 'auto', minWidth: '132px', fontSize: '0.72rem', padding: '0 1.5rem 0 0.45rem' }}
+                    >
+                      <option value="a4_6">A4 • 6 / page (2×3)</option>
+                      <option value="grid">Custom Grid</option>
+                    </select>
+                  </label>
+                  {sheetLayout === 'grid' && (
+                    <>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <span>Columns:</span>
+                        <select
+                          value={sheetCols}
+                          onChange={(e) => {
+                            setSheetCols(Number(e.target.value));
+                            setSheetPageIndex(0);
+                          }}
+                          className="input-field"
+                          style={{ height: '26px', width: 'auto', minWidth: '88px', fontSize: '0.72rem', padding: '0 1.5rem 0 0.45rem' }}
+                          aria-label="Columns per row"
+                        >
+                          <option value={1}>1 col</option>
+                          <option value={2}>2 cols</option>
+                          <option value={3}>3 cols</option>
+                          <option value={4}>4 cols</option>
+                          <option value={5}>5 cols</option>
+                          <option value={6}>6 cols</option>
+                        </select>
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <span>Rows:</span>
+                        <select
+                          value={sheetRows}
+                          onChange={(e) => {
+                            setSheetRows(Number(e.target.value));
+                            setSheetPageIndex(0);
+                          }}
+                          className="input-field"
+                          style={{ height: '26px', width: 'auto', minWidth: '86px', fontSize: '0.72rem', padding: '0 1.5rem 0 0.45rem' }}
+                          aria-label="Rows per page"
+                        >
+                          <option value={0}>Auto</option>
+                          <option value={1}>1 row</option>
+                          <option value={2}>2 rows</option>
+                          <option value={3}>3 rows</option>
+                          <option value={4}>4 rows</option>
+                          <option value={5}>5 rows</option>
+                          <option value={6}>6 rows</option>
+                          <option value={8}>8 rows</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={showCutGuides}
+                      onChange={(e) => setShowCutGuides(e.target.checked)}
+                    />
+                    <Scissors size={12} />
+                    <span>Cut lines</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Copies Selector OR Multi-Asset Picker */}
+              {sheetSource === 'copies' ? (
+                <div
+                  className="no-print"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-surface-raised, #f8fafc)',
+                    border: '1px solid var(--border-subtle, #e2e8f0)',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                    Stickers on Sheet: <strong style={{ color: 'var(--primary)' }}>{sheetCopies}</strong>
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                    {[2, 4, 6, 9, 12, 16].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setSheetCopies(n)}
+                        className={`btn btn-xs ${sheetCopies === n ? 'btn-primary' : 'btn-outline'}`}
+                        style={{ minWidth: '34px' }}
+                      >
+                        {n}×
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={sheetCopies}
+                      onChange={(e) => setSheetCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                      className="input-field"
+                      style={{ width: '54px', height: '26px', fontSize: '0.72rem', textAlign: 'center', padding: '0 0.25rem' }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="no-print"
+                  style={{
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-default, #e2e8f0)',
+                    backgroundColor: 'var(--bg-surface-raised, #f8fafc)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.5rem 0.65rem', borderBottom: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
+                    <div style={{ position: 'relative', flex: '1 1 180px' }}>
+                      <Search size={13} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-faint)' }} />
+                      <input
+                        type="text"
+                        value={sheetSearch}
+                        onChange={(e) => setSheetSearch(e.target.value)}
+                        placeholder="Search asset tag, serial, model, user..."
+                        className="input-field"
+                        style={{ width: '100%', height: '28px', paddingLeft: '26px', fontSize: '0.74rem' }}
+                      />
+                    </div>
+                    {userAssignedAssets.length > 1 && custodian && custodian !== 'Unassigned' && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-xs"
+                        onClick={() => setSelectedAssetIds(userAssignedAssets.slice(0, 24).map(getAssetKey))}
+                      >
+                        All for {custodian.split(' ')[0]} ({userAssignedAssets.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setSelectedAssetIds([getAssetKey(asset)])}
+                    >
+                      Only Current
+                    </button>
+                  </div>
+                  <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '0.25rem', padding: '0.4rem' }}>
+                    {sheetCandidateAssets.map((item) => {
+                      const key = getAssetKey(item);
+                      const checked = selectedAssetIds.includes(key);
+                      return (
+                        <label
+                          key={key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            padding: '0.3rem 0.45rem',
+                            borderRadius: '5px',
+                            cursor: 'pointer',
+                            fontSize: '0.72rem',
+                            backgroundColor: checked ? 'var(--primary-light)' : 'var(--bg-surface)',
+                            border: `1px solid ${checked ? 'var(--primary)' : 'var(--border-subtle)'}`,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAssetForSheet(item)}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.assetNo || item.sr}
+                            </div>
+                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.make} {item.model} • {item.userName || 'Unassigned'}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Live Multi-Sticker Sheet Preview */}
+              <div
+                className="sticker-preview-wrapper multi-sheet-print-area"
+                style={{
+                  backgroundColor: 'var(--bg-surface-elevated, #f1f5f9)',
+                  border: '1px dashed var(--border-strong, #cbd5e1)',
+                  borderRadius: '8px',
+                  padding: '0.85rem',
+                  minHeight: '210px',
+                  maxHeight: '360px',
+                  overflow: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.5rem',
+                }}
+              >
+                {sheetPreviewUrl ? (
+                  <img
+                    src={sheetPreviewUrl}
+                    alt="Multi-Sticker Sheet Preview"
+                    style={{
+                      maxWidth: sheetLayout === 'a4_6' ? '260px' : '100%',
+                      maxHeight: sheetLayout === 'a4_6' ? '330px' : 'none',
+                      height: 'auto',
+                      borderRadius: '4px',
+                      boxShadow: '0 4px 14px rgba(15,23,42,0.14)',
+                      backgroundColor: '#ffffff',
+                    }}
+                  />
+                ) : (
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Generating A4 preview…</span>
+                )}
+              </div>
+
+              {/* Sheet Download Actions */}
+              <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  <span>
+                    {sheetLayout === 'a4_6'
+                      ? `${sheetAssets.length} sticker(s) • ${sheetTotalPages} A4 page(s) (6 / page, 2×3)`
+                      : sheetRows > 0
+                        ? `${sheetAssets.length} sticker(s) • ${sheetTotalPages} page(s) (${sheetCols}×${sheetRows} = ${sheetCols * sheetRows}/page)`
+                        : `${sheetAssets.length} sticker(s) • ${Math.ceil(sheetAssets.length / sheetCols)} row(s) × ${sheetCols} col(s)`}
+                  </span>
+                  {sheetTotalPages > 1 && (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-xs"
+                        disabled={safeSheetPage === 0}
+                        onClick={() => setSheetPageIndex((p) => Math.max(0, p - 1))}
+                      >
+                        Prev
+                      </button>
+                      <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                        Page {safeSheetPage + 1}/{sheetTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-xs"
+                        disabled={safeSheetPage >= sheetTotalPages - 1}
+                        onClick={() => setSheetPageIndex((p) => Math.min(sheetTotalPages - 1, p + 1))}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {sheetSource === 'multi' && sheetAssets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadIndividualPngs}
+                      disabled={downloadingSheet}
+                      className="btn btn-outline btn-sm"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Download size={14} />
+                      <span>Each PNG</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleDownloadSheetPng}
+                    disabled={downloadingSheet || !sheetAssets.length}
+                    className="btn btn-primary btn-sm"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}
+                  >
+                    <Download size={14} />
+                    <span>
+                      {downloadingSheet
+                        ? 'Building PNG…'
+                        : sheetTotalPages > 1
+                          ? `Download ${sheetTotalPages} PNGs`
+                          : sheetLayout === 'a4_6'
+                            ? `Download A4 PNG (${sheetAssets.length})`
+                            : `Download Sheet PNG (${sheetAssets.length})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
           <div
             className="sticker-preview-wrapper"
             style={{
@@ -984,7 +1819,7 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                       padding: '2px 0',
                     }}
                   >
-                   
+                    <svg ref={barcodeSvgRef} style={{ maxWidth: '100%', height: 'auto' }} />
                   </div>
 
                   {/* Metadata line below barcode */}
@@ -1196,10 +2031,11 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
                   letterSpacing: '0.04em',
                 }}
               >
-                ISSUED BY VITROMED  HEALTHCARE• DO NOT REMOVE
+                ISSUED BY VITROMED HEALTHCARE • DO NOT REMOVE
               </div>
             </div>
           </div>
+          )}
  
           {codeType === 'qr' && qrPayload && (
             <details
@@ -1281,12 +2117,20 @@ export default function AssetLabelModal({ asset, allAssets = [], onClose }) {
             <button
               type="button"
               onClick={handlePrint}
-              disabled={codeType === 'qr' && !qrDataUrl}
+              disabled={printingSheet || (modalTab === 'single' && codeType === 'qr' && !qrDataUrl) || (modalTab === 'sheet' && !sheetAssets.length)}
               className="btn btn-primary btn-sm"
               style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}
             >
               <Printer size={15} />
-              <span>{codeType === 'qr' ? 'Print QR Sticker' : 'Print Barcode Sticker'}</span>
+              <span>
+                {modalTab === 'sheet'
+                  ? printingSheet
+                    ? 'Preparing Sheet…'
+                    : `Print Sheet (${sheetAssets.length})`
+                  : codeType === 'qr'
+                    ? 'Print QR Sticker'
+                    : 'Print Barcode Sticker'}
+              </span>
             </button>
           </div>
         </div>

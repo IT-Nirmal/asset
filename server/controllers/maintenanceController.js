@@ -259,6 +259,7 @@ export const createMaintenance = async (req, res) => {
       title: 'Maintenance Issue Reported',
       message: `${reportedBy || 'Employee'} reported an issue on ${asset.assetNo || asset.sr} (${asset.make} ${asset.model}): ${desc}`,
       type: 'maintenance',
+      link: 'asset-maintenance',
       recipientRole: 'Admin',
       department: asset.department || null,
     });

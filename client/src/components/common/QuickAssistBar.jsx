@@ -62,7 +62,7 @@ export default function QuickAssistBar({ onNavigate, onToggleExternal, externalO
       if (chordRef.current.key === 'g' && now - chordRef.current.ts < 900) {
         chordRef.current = { key: null, ts: 0 };
         const routes = {
-          d: ['dashboard', 'Dashboard'],
+          d: ['dashboard', 'Nirmal'],
           a: ['assets-all', 'Hardware Assets'],
           p: ['physical-audit', 'Physical QR Audit'],
           t: ['asset-transfer', 'Transfers'],
@@ -75,6 +75,7 @@ export default function QuickAssistBar({ onNavigate, onToggleExternal, externalO
           toast.info(`Jumped to ${routes[lower][1]}`, 'Shortcut');
         }
       }
+
     };
 
     window.addEventListener('keydown', onKeyDown);
