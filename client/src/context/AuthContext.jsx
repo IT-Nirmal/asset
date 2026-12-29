@@ -11,16 +11,48 @@ export const DEFAULT_ADMIN = {
   department: 'IT Infrastructure',
 };
 
+export const DEFAULT_SITES = [
+  { code: 'Baisgodam', label: 'Baisgodam (22 Godam)', shortCode: 'BGD' },
+  { code: 'Sitapura', label: 'Sitapura', shortCode: 'SIT' },
+];
+
+const getAuthStorage = () => {
+  if (typeof window === 'undefined') return null;
+  if (localStorage.getItem('itam_token')) return localStorage;
+  if (sessionStorage.getItem('itam_token')) return sessionStorage;
+  return null;
+};
+
+const readAuthItem = (key) => {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+};
+
+const clearAllAuthStorage = () => {
+  if (typeof window === 'undefined') return;
+  for (const store of [localStorage, sessionStorage]) {
+    store.removeItem('itam_user');
+    store.removeItem('itam_token');
+    store.removeItem('itam_active_page');
+    store.removeItem('itam_active_plant');
+  }
+};
+
 export function AuthProvider({ children }) {
   // Session starts unverified (user = null) until confirmed by backend /api/auth/me
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => localStorage.getItem('itam_token') || null);
-  const [initializing, setInitializing] = useState(() => Boolean(localStorage.getItem('itam_token')));
+  const [token, setToken] = useState(() => readAuthItem('itam_token') || null);
+  const [initializing, setInitializing] = useState(() => Boolean(readAuthItem('itam_token')));
   const [loading, setLoading] = useState(false);
+  const [activePlantState, setActivePlantState] = useState(() => {
+    if (typeof window === 'undefined') return 'ALL';
+    return readAuthItem('itam_active_plant') || 'ALL';
+  });
 
   // Validate and restore session from backend /api/auth/me
   const refreshProfile = useCallback(async () => {
-    const currentToken = localStorage.getItem('itam_token');
+    const activeStore = getAuthStorage();
+    const currentToken = activeStore ? activeStore.getItem('itam_token') : null;
     if (!currentToken) {
       setUser(null);
       setToken(null);
@@ -34,7 +66,12 @@ export function AuthProvider({ children }) {
         const updatedUser = res.user;
         setUser(updatedUser);
         setToken(currentToken);
-        localStorage.setItem('itam_user', JSON.stringify(updatedUser));
+        activeStore.setItem('itam_user', JSON.stringify(updatedUser));
+        if (updatedUser.role !== 'Super Admin') {
+          const lockedSite = updatedUser.site || 'Baisgodam';
+          setActivePlantState(lockedSite);
+          activeStore.setItem('itam_active_plant', lockedSite);
+        }
         return updatedUser;
       } else {
         // Invalid response payload from server
@@ -51,7 +88,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('itam_token');
+    const savedToken = readAuthItem('itam_token');
     if (savedToken) {
       refreshProfile();
     } else {
@@ -59,26 +96,36 @@ export function AuthProvider({ children }) {
     }
   }, [refreshProfile]);
 
-  const login = async (email, password) => {
+  const login = async (email, password, rememberMe = false) => {
     setLoading(true);
     try {
-      const res = await api.login(email, password);
+      const res = await api.login(email, password, Boolean(rememberMe));
       if (res && res.success) {
         if (!res.user || !res.token) {
           throw new Error('Invalid authentication response from server.');
         }
+        clearAllAuthStorage();
+        const targetStore = rememberMe ? localStorage : sessionStorage;
         setUser(res.user);
         setToken(res.token);
-        localStorage.setItem('itam_user', JSON.stringify(res.user));
-        localStorage.setItem('itam_token', res.token);
+        targetStore.setItem('itam_user', JSON.stringify(res.user));
+        targetStore.setItem('itam_token', res.token);
+        if (res.user.role !== 'Super Admin') {
+          const lockedSite = res.user.site || 'Baisgodam';
+          setActivePlantState(lockedSite);
+          targetStore.setItem('itam_active_plant', lockedSite);
+        } else {
+          const saved = 'ALL';
+          setActivePlantState(saved);
+          targetStore.setItem('itam_active_plant', saved);
+        }
         return { success: true, user: res.user };
       }
       throw new Error(res?.message || 'Login failed');
     } catch (err) {
       setUser(null);
       setToken(null);
-      localStorage.removeItem('itam_user');
-      localStorage.removeItem('itam_token');
+      clearAllAuthStorage();
       throw err;
     } finally {
       setLoading(false);
@@ -92,9 +139,8 @@ export function AuthProvider({ children }) {
     } catch {}
     setUser(null);
     setToken(null);
-    localStorage.removeItem('itam_user');
-    localStorage.removeItem('itam_token');
-    localStorage.removeItem('itam_active_page');
+    clearAllAuthStorage();
+    setActivePlantState('ALL');
     setInitializing(false);
   };
 
@@ -108,6 +154,27 @@ export function AuthProvider({ children }) {
   const isSuperAdmin = normalizedRole === 'Super Admin';
   const isAdmin = normalizedRole === 'Super Admin' || normalizedRole === 'Admin';
   const isUserOnly = normalizedRole === 'User';
+
+  const availableSites = Array.isArray(user?.availableSites) && user.availableSites.length > 0
+    ? user.availableSites
+    : DEFAULT_SITES;
+  const userSite = user?.site || 'Baisgodam';
+  // Server strictly enforces site for non-Super Admins; UI mirrors the exact lock.
+  const activePlant = isSuperAdmin ? (activePlantState || 'ALL') : userSite;
+  const isAllPlantsView = isSuperAdmin && activePlant === 'ALL';
+
+  const setActivePlant = useCallback(
+    (nextPlant) => {
+      if (!isSuperAdmin) return;
+      const val = nextPlant || 'ALL';
+      setActivePlantState(val);
+      if (typeof window !== 'undefined') {
+        const activeStore = getAuthStorage() || localStorage;
+        activeStore.setItem('itam_active_plant', val);
+      }
+    },
+    [isSuperAdmin]
+  );
 
   /**
    * Reusable Granular Permission Checking Engine
@@ -171,6 +238,11 @@ export function AuthProvider({ children }) {
         isSuperAdmin,
         isAdmin,
         isUserOnly,
+        availableSites,
+        userSite,
+        activePlant,
+        setActivePlant,
+        isAllPlantsView,
         canManageUsers,
         canManageMasterSettings,
         canViewAuditLogs,

@@ -5,6 +5,15 @@ import {
 } from '../models/Asset.js';
 import { recordAuditLog, calculateDiff, sanitizeData } from '../utils/auditService.js';
 import { generateNextDepartmentAssetTag } from '../utils/assetTag.js';
+import {
+  DEFAULT_SITE,
+  applySiteScope,
+  resolveWriteSite,
+  canAccessSiteRecord,
+  sanitizeSiteInUpdatePayload,
+  sendCrossSiteDenied,
+  getSiteDocPrefix,
+} from '../utils/siteScope.js';
 
 // ==========================================
 // INWARDCONTROLLER
@@ -32,7 +41,7 @@ export const getInwards = async (req, res) => {
       ];
     }
 
-    const inwards = await Inward.find(query).sort({ receivedDate: -1, createdAt: -1 });
+    const inwards = await Inward.find(applySiteScope(query, req)).sort({ receivedDate: -1, createdAt: -1 });
     res.status(200).json({ success: true, data: inwards });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -42,7 +51,7 @@ export const getInwards = async (req, res) => {
 export const getInwardById = async (req, res) => {
   try {
     const inward = await Inward.findById(req.params.id).populate('createdAssets');
-    if (!inward) return res.status(404).json({ success: false, message: 'Inward entry not found' });
+    if (!inward || !canAccessSiteRecord(inward, req)) return sendCrossSiteDenied(res, 'Inward entry');
     res.status(200).json({ success: true, data: inward });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -51,13 +60,20 @@ export const getInwardById = async (req, res) => {
 
 export const createInward = async (req, res) => {
   try {
+    const site = resolveWriteSite(req, req.body?.site);
     let { inwardNumber } = req.body;
     if (!inwardNumber) {
       const year = new Date().getFullYear();
-      const count = await Inward.countDocuments();
-      inwardNumber = `INW-VIT-${year}-${String(count + 1).padStart(4, '0')}`;
+      const prefix = getSiteDocPrefix(site);
+      const count = await Inward.countDocuments({ site });
+      let seq = count + 1;
+      inwardNumber = `INW-${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+      while (await Inward.findOne({ inwardNumber })) {
+        seq++;
+        inwardNumber = `INW-${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+      }
     }
-    const inward = await Inward.create({ ...req.body, inwardNumber });
+    const inward = await Inward.create({ ...req.body, site, inwardNumber });
 
     await recordAuditLog({
       req,
@@ -78,9 +94,9 @@ export const createInward = async (req, res) => {
 export const updateInward = async (req, res) => {
   try {
     const oldInward = await Inward.findById(req.params.id);
-    if (!oldInward) return res.status(404).json({ success: false, message: 'Inward entry not found' });
+    if (!oldInward || !canAccessSiteRecord(oldInward, req)) return sendCrossSiteDenied(res, 'Inward entry');
 
-    const inward = await Inward.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const inward = await Inward.findByIdAndUpdate(req.params.id, sanitizeSiteInUpdatePayload(req.body, req), { new: true });
     const diff = calculateDiff(oldInward.toObject(), inward.toObject());
 
     await recordAuditLog({
@@ -112,7 +128,7 @@ export const verifyInward = async (req, res) => {
     } = req.body;
 
     const inward = await Inward.findById(id);
-    if (!inward) return res.status(404).json({ success: false, message: 'Inward entry not found' });
+    if (!inward || !canAccessSiteRecord(inward, req)) return sendCrossSiteDenied(res, 'Inward entry');
 
     inward.status = hasDiscrepancy ? 'Discrepancy' : 'Verified';
     inward.verificationDetails = {
@@ -153,12 +169,13 @@ export const createAssetsFromInward = async (req, res) => {
     const { assetList = [], actorName = 'IT Admin' } = req.body;
 
     const inward = await Inward.findById(id);
-    if (!inward) return res.status(404).json({ success: false, message: 'Inward entry not found' });
+    if (!inward || !canAccessSiteRecord(inward, req)) return sendCrossSiteDenied(res, 'Inward entry');
+    const targetSite = inward.site || DEFAULT_SITE;
 
     const createdAssets = [];
-    const highestSnDoc = await Asset.findOne().sort({ sn: -1 });
+    const highestSnDoc = await Asset.findOne({ site: targetSite }).sort({ sn: -1 });
     let nextSn = (highestSnDoc?.sn || 0) + 1;
-    const existingAssetsForTags = await Asset.find({}, { assetNo: 1, department: 1 }).lean();
+    const existingAssetsForTags = await Asset.find({ site: targetSite }, { assetNo: 1, department: 1 }).lean();
     const usedAssetTags = new Set(
       existingAssetsForTags.map((a) => String(a.assetNo || '').trim().toUpperCase()).filter(Boolean)
     );
@@ -195,7 +212,8 @@ export const createAssetsFromInward = async (req, res) => {
 
       const newAsset = await Asset.create({
         sn: nextSn++,
-        plant: inward.receivedAt || 'Vitromed',
+        site: targetSite,
+        plant: inward.receivedAt || (targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed'),
         assetNo: assetTag,
         deviceType: assetDeviceType,
         category: assetCategory,
@@ -255,6 +273,8 @@ export const createAssetsFromInward = async (req, res) => {
 
 export const deleteInward = async (req, res) => {
   try {
+    const existing = await Inward.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Inward entry');
     const inward = await Inward.findByIdAndDelete(req.params.id);
     if (!inward) return res.status(404).json({ success: false, message: 'Inward entry not found' });
 

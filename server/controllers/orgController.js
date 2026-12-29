@@ -12,6 +12,15 @@ import {
   ensureAllDepartmentHodAccounts,
   enrichDepartmentsWithHod,
 } from '../utils/hodHelpers.js';
+import {
+  DEFAULT_SITE,
+  applySiteScope,
+  resolveActiveSiteFilter,
+  resolveWriteSite,
+  canAccessSiteRecord,
+  sanitizeSiteInUpdatePayload,
+  sendCrossSiteDenied,
+} from '../utils/siteScope.js';
 
 // ==========================================
 // ORGCONTROLLER
@@ -49,25 +58,27 @@ let locationsEnsured = false;
 
 export const getDepartments = async (req, res) => {
   try {
-    if (!departmentsEnsured) {
-      const existingCount = await Department.countDocuments();
+    const scope = resolveActiveSiteFilter(req);
+    const shouldCheckDefaultSeed = scope.mode === 'all' || scope.site === DEFAULT_SITE;
+    if (shouldCheckDefaultSeed && !departmentsEnsured) {
+      const existingCount = await Department.countDocuments({ site: DEFAULT_SITE });
       if (existingCount === 0) {
         for (let i = 0; i < COMPANY_DEPARTMENTS.length; i++) {
           const name = COMPANY_DEPARTMENTS[i];
           await Department.findOneAndUpdate(
-            { name },
-            { name, code: `DEPT-${String(i + 1).padStart(2, '0')}`, location: 'Vitromed' },
+            { site: DEFAULT_SITE, name },
+            { site: DEFAULT_SITE, name, code: `DEPT-${String(i + 1).padStart(2, '0')}`, location: 'Vitromed' },
             { upsert: true }
           );
         }
       }
       departmentsEnsured = true;
     }
-    if (!hodSlotsEnsured) {
-      await ensureAllDepartmentHodAccounts();
+    if (shouldCheckDefaultSeed && !hodSlotsEnsured) {
+      await ensureAllDepartmentHodAccounts(DEFAULT_SITE);
       hodSlotsEnsured = true;
     }
-    const departments = await Department.find().sort({ name: 1 });
+    const departments = await Department.find(applySiteScope({}, req)).sort({ name: 1 });
     const enriched = await enrichDepartmentsWithHod(departments);
     res.status(200).json({ success: true, data: enriched });
   } catch (err) {
@@ -78,7 +89,7 @@ export const getDepartments = async (req, res) => {
 export const getDepartmentById = async (req, res) => {
   try {
     const dept = await Department.findById(req.params.id);
-    if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!dept || !canAccessSiteRecord(dept, req)) return sendCrossSiteDenied(res, 'Department');
     await ensureDepartmentHodAccount(dept);
     const [enriched] = await enrichDepartmentsWithHod([dept]);
     res.status(200).json({ success: true, data: enriched });
@@ -89,15 +100,17 @@ export const getDepartmentById = async (req, res) => {
 
 export const createDepartment = async (req, res) => {
   try {
-    const { name, manager, location, code } = req.body;
+    const { name, manager, location, code, site } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: 'Department name is required' });
     }
+    const targetSite = resolveWriteSite(req, site);
     const cleanName = normalizeDepartmentName(name);
     const cleanCode = code?.trim() || `DEPT-${Math.floor(100 + Math.random() * 900)}`;
+    const defaultLoc = targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed';
     const dept = await Department.findOneAndUpdate(
-      { name: cleanName },
-      { name: cleanName, manager: manager || 'Head of Department', location: location || 'Vitromed', code: cleanCode },
+      { site: targetSite, name: cleanName },
+      { site: targetSite, name: cleanName, manager: manager || 'Head of Department', location: location || defaultLoc, code: cleanCode },
       { upsert: true, new: true }
     );
     await ensureDepartmentHodAccount(dept);
@@ -110,7 +123,9 @@ export const createDepartment = async (req, res) => {
 
 export const updateDepartment = async (req, res) => {
   try {
-    const payload = { ...req.body };
+    const existing = await Department.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Department');
+    const payload = sanitizeSiteInUpdatePayload({ ...req.body }, req);
     delete payload.hodAccountEmployeeId;
     if (payload.name) payload.name = normalizeDepartmentName(payload.name);
     const dept = await Department.findByIdAndUpdate(req.params.id, payload, { new: true });
@@ -131,7 +146,7 @@ export const assignDepartmentHod = async (req, res) => {
   try {
     const { employeeId } = req.body;
     const dept = await Department.findById(req.params.id);
-    if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!dept || !canAccessSiteRecord(dept, req)) return sendCrossSiteDenied(res, 'Department');
 
     const hodAccount = await ensureDepartmentHodAccount(dept);
     const oldHodId = dept.hodEmployeeId || null;
@@ -140,8 +155,8 @@ export const assignDepartmentHod = async (req, res) => {
     let newEmp = null;
     if (employeeId) {
       newEmp = await Employee.findById(employeeId);
-      if (!newEmp) {
-        return res.status(404).json({ success: false, message: 'Selected employee not found' });
+      if (!newEmp || !canAccessSiteRecord(newEmp, req) || (newEmp.site || DEFAULT_SITE) !== (dept.site || DEFAULT_SITE)) {
+        return res.status(404).json({ success: false, message: 'Selected employee not found in this plant' });
       }
       if (newEmp.isHodAccount) {
         return res.status(400).json({
@@ -193,8 +208,10 @@ export const assignDepartmentHod = async (req, res) => {
 
 export const ensureHodAccounts = async (req, res) => {
   try {
-    const pairs = await ensureAllDepartmentHodAccounts();
-    const departments = await Department.find().sort({ name: 1 });
+    const scope = resolveActiveSiteFilter(req);
+    const targetSite = scope.mode === 'single' ? scope.site : null;
+    const pairs = await ensureAllDepartmentHodAccounts(targetSite);
+    const departments = await Department.find(applySiteScope({}, req)).sort({ name: 1 });
     const enriched = await enrichDepartmentsWithHod(departments);
     res.status(200).json({
       success: true,
@@ -209,6 +226,8 @@ export const ensureHodAccounts = async (req, res) => {
 
 export const deleteDepartment = async (req, res) => {
   try {
+    const existing = await Department.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Department');
     const dept = await Department.findByIdAndDelete(req.params.id);
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
     res.status(200).json({ success: true, message: `Department "${dept.name}" deleted successfully` });
@@ -223,12 +242,15 @@ export const deleteDepartment = async (req, res) => {
 
 export const getLocations = async (req, res) => {
   try {
-    if (!locationsEnsured) {
+    const scope = resolveActiveSiteFilter(req);
+    const shouldCheckDefaultSeed = scope.mode === 'all' || scope.site === DEFAULT_SITE;
+    if (shouldCheckDefaultSeed && !locationsEnsured) {
       const defaultPlants = ['Vitromed', 'Biotech'];
       for (const p of defaultPlants) {
-        const exists = await Location.findOne({ name: p });
+        const exists = await Location.findOne({ site: DEFAULT_SITE, name: p });
         if (!exists) {
           await Location.create({
+            site: DEFAULT_SITE,
             name: p,
             address: `${p} Operations & Facility`,
             building: 'Main Facility',
@@ -237,7 +259,7 @@ export const getLocations = async (req, res) => {
       }
       locationsEnsured = true;
     }
-    const locations = await Location.find().sort({ name: 1 });
+    const locations = await Location.find(applySiteScope({}, req)).sort({ name: 1 });
     res.status(200).json({ success: true, data: locations });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -247,7 +269,7 @@ export const getLocations = async (req, res) => {
 export const getLocationById = async (req, res) => {
   try {
     const location = await Location.findById(req.params.id);
-    if (!location) return res.status(404).json({ success: false, message: 'Location not found' });
+    if (!location || !canAccessSiteRecord(location, req)) return sendCrossSiteDenied(res, 'Location');
     res.status(200).json({ success: true, data: location });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -256,7 +278,8 @@ export const getLocationById = async (req, res) => {
 
 export const createLocation = async (req, res) => {
   try {
-    const location = await Location.create(req.body);
+    const site = resolveWriteSite(req, req.body?.site);
+    const location = await Location.create({ ...req.body, site });
     res.status(201).json({ success: true, data: location, message: 'Location added successfully' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -265,7 +288,10 @@ export const createLocation = async (req, res) => {
 
 export const updateLocation = async (req, res) => {
   try {
-    const location = await Location.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const existing = await Location.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Location');
+    const payload = sanitizeSiteInUpdatePayload(req.body, req);
+    const location = await Location.findByIdAndUpdate(req.params.id, payload, { new: true });
     if (!location) return res.status(404).json({ success: false, message: 'Location not found' });
     res.status(200).json({ success: true, data: location, message: 'Location updated successfully' });
   } catch (err) {
@@ -275,6 +301,8 @@ export const updateLocation = async (req, res) => {
 
 export const deleteLocation = async (req, res) => {
   try {
+    const existing = await Location.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Location');
     const location = await Location.findByIdAndDelete(req.params.id);
     if (!location) return res.status(404).json({ success: false, message: 'Location not found' });
     res.status(200).json({ success: true, message: `Location "${location.name}" deleted successfully` });

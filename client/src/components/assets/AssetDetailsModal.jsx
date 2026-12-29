@@ -41,6 +41,8 @@ import { api } from '../../services/api';
 import { resolveCanonicalEmployee } from '../../utils/employeeAssets';
 import logo from '../photos/VitromedLogo.png';
 import AssetLabelModal from './AssetLabelModal';
+import AssetPhotoGallery from './AssetPhotoGallery';
+import AssetTcoPanel from './AssetTcoPanel';
 import {
   isNetworkDevice,
   isComputingDevice,
@@ -415,6 +417,7 @@ export default function AssetDetailsModal({
     ...(showSoftware ? [{ id: 'software', label: 'OS & Licenses', icon: ShieldCheck }] : []),
     { id: 'assignment', label: 'Custodian & User', icon: User },
     { id: 'warranty', label: 'Warranty & Inward', icon: FileText },
+    { id: 'photos', label: 'Photos & TCO', icon: ImageIcon },
     { id: 'history', label: 'Audit Trail', icon: History },
   ];
 
@@ -677,24 +680,32 @@ export default function AssetDetailsModal({
           flex-direction: column;
           gap: 2px;
           min-width: 185px;
+          max-width: 260px;
+          flex-shrink: 0;
         }
 
         .official-print-document .doc-meta-row {
           display: flex;
           justify-content: space-between;
-          align-items: center;
-          gap: 10px;
+          align-items: flex-start;
+          gap: 8px;
         }
 
         .official-print-document .meta-lbl {
           font-weight: 700;
           color: #64748b;
           font-size: 6.4pt;
+          flex-shrink: 0;
+          white-space: nowrap;
         }
 
         .official-print-document .meta-val {
           font-weight: 700;
           color: #0f172a;
+          text-align: right;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
         }
 
         .official-print-document .status-pill {
@@ -753,18 +764,23 @@ export default function AssetDetailsModal({
         }
 
         .official-print-document .hero-val-lg {
-          font-size: 10pt;
+          font-size: 8.8pt;
           font-weight: 800;
           color: #38bdf8;
           font-family: Consolas, "Courier New", monospace;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+          line-height: 1.25;
         }
 
         .official-print-document .hero-val-mono {
-          font-size: 7.7pt;
+          font-size: 7.4pt;
           font-weight: 700;
           color: #f8fafc;
           font-family: Consolas, "Courier New", monospace;
+          overflow-wrap: anywhere;
           word-break: break-word;
+          line-height: 1.25;
         }
 
         /* Linked Parent Workstation Strip */
@@ -1132,6 +1148,111 @@ export default function AssetDetailsModal({
           border-top: 1px dashed #cbd5e1;
           padding-top: 6px;
         }
+
+        /* On-screen Master Identity Strip & Detail Grids */
+        .asset-details-modal-content .asset-identity-strip {
+          display: flex;
+          flex-direction: column;
+          gap: 0.85rem;
+          background-color: var(--bg-surface-raised);
+          border: 1px solid var(--border-default);
+          border-radius: 10px;
+          padding: 1rem 1.25rem;
+        }
+
+        .asset-details-modal-content .asset-identity-row-primary {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 0.75rem 1.25rem;
+        }
+
+        .asset-details-modal-content .asset-identity-row-primary.cols-2 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .asset-details-modal-content .asset-identity-row-codes {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 0.75rem 1.25rem;
+          padding-top: 0.8rem;
+          border-top: 1px solid var(--border-default);
+        }
+
+        .asset-details-modal-content .asset-identity-cell {
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 0.2rem;
+        }
+
+        .asset-details-modal-content .asset-identity-label {
+          font-size: 0.68rem;
+          font-weight: 600;
+          color: var(--text-faint);
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+        }
+
+        .asset-details-modal-content .asset-identity-value {
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+          line-height: 1.3;
+        }
+
+        .asset-details-modal-content .asset-detail-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+          gap: 0.85rem;
+          font-size: 0.8rem;
+        }
+
+        .asset-details-modal-content .asset-detail-grid > div {
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .asset-details-modal-content .asset-header-meta {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.2rem 0.65rem;
+          font-size: 0.76rem;
+          color: #38bdf8;
+          font-weight: 600;
+          margin-top: 4px;
+          font-family: var(--font-mono);
+        }
+
+        .asset-details-modal-content .asset-header-meta-item {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.25rem;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .asset-details-modal-content .asset-header-meta-sep {
+          color: var(--text-faint);
+          user-select: none;
+        }
+
+        @media (max-width: 720px) {
+          .asset-details-modal-content .asset-identity-row-primary,
+          .asset-details-modal-content .asset-identity-row-codes {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+
+        @media (max-width: 480px) {
+          .asset-details-modal-content .asset-identity-row-primary,
+          .asset-details-modal-content .asset-identity-row-primary.cols-2,
+          .asset-details-modal-content .asset-identity-row-codes {
+            grid-template-columns: 1fr;
+          }
+        }
       `}</style>
 
       <div
@@ -1154,9 +1275,11 @@ export default function AssetDetailsModal({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem 1rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', minWidth: 0, flex: '1 1 320px' }}>
             <div
               style={{
                 width: '44px',
@@ -1167,11 +1290,12 @@ export default function AssetDetailsModal({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: '#38bdf8',
+                flexShrink: 0,
               }}
             >
               <Laptop size={22} />
             </div>
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
                 <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
                   {asset.make} {asset.model}
@@ -1205,13 +1329,25 @@ export default function AssetDetailsModal({
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 600, marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
-                {asset.sn ? `S/N: ${asset.sn} • ` : ''}Asset Tag: {asset.assetNo || 'N/A'} • Hardware S/N: {asset.sr || 'N/A'} • Facility: {asset.plant || 'Vitromed'}
+              <div className="asset-header-meta">
+                {asset.sn && (
+                  <>
+                    <span className="asset-header-meta-item">S/N: {asset.sn}</span>
+                    <span className="asset-header-meta-sep" aria-hidden="true">•</span>
+                  </>
+                )}
+                <span className="asset-header-meta-item">Asset Tag: {asset.assetNo || 'N/A'}</span>
+                <span className="asset-header-meta-sep" aria-hidden="true">•</span>
+                <span className="asset-header-meta-item">Hardware S/N: {asset.sr || 'N/A'}</span>
+                <span className="asset-header-meta-sep" aria-hidden="true">•</span>
+                <span className="asset-header-meta-item">Facility: {asset.plant || 'Vitromed'}</span>
+                <span className="asset-header-meta-item">Department: {asset.department || 'Vitromed'}</span>
+                
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', flexShrink: 0, justifyContent: 'flex-end' }}>
             {currentAsset?.invoiceImage && (
               <label
                 className="no-print"
@@ -1474,9 +1610,7 @@ export default function AssetDetailsModal({
             </button>
           </div>
 
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            Complete 38-Column IT Asset Master Profile
-          </div>
+         
         </div>
 
         {/* Tab Navigation if user switches to Tabs View */}
@@ -1507,9 +1641,9 @@ export default function AssetDetailsModal({
                     padding: '0.42rem 0.75rem',
                     borderRadius: 'var(--radius-sm)',
                     border: '1px solid',
-                    borderColor: isAct ? 'rgba(99, 102, 241, 0.3)' : 'transparent',
+                    borderColor: isAct ? 'var(--primary)' : 'transparent',
                     backgroundColor: isAct ? 'var(--primary-light)' : 'transparent',
-                    color: isAct ? '#ffffff' : 'var(--text-muted)',
+                    color: isAct ? 'var(--primary)' : 'var(--text-muted)',
                     fontSize: '0.78rem',
                     fontWeight: isAct ? 700 : 500,
                     cursor: 'pointer',
@@ -1517,7 +1651,7 @@ export default function AssetDetailsModal({
                     transition: 'all 0.15s ease',
                   }}
                 >
-                  <Icon size={14} color={isAct ? '#38bdf8' : 'var(--text-faint)'} />
+                  <Icon size={14} color={isAct ? 'var(--primary)' : 'var(--text-faint)'} />
                   <span>{t.label}</span>
                 </button>
               );
@@ -1539,62 +1673,85 @@ export default function AssetDetailsModal({
           }}
         >
           {/* ============================================================== */}
+          {/* PHOTOS (localpic) & TCO LIFECYCLE PANEL                        */}
+          {/* ============================================================== */}
+          {viewMode === 'tabs' && tab === 'photos' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <AssetTcoPanel assetId={currentAsset?._id || currentAsset?.id} />
+              <AssetPhotoGallery assetId={currentAsset?._id || currentAsset?.id} />
+            </div>
+          )}
+
+          {/* ============================================================== */}
           {/* OPTION A: UNIFIED DETAILED PAGE IN ONE PAGE (ALL 38 COLUMNS)  */}
           {/* ============================================================== */}
           {viewMode === 'single-page' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               {/* TOP MASTER IDENTITY STRIP */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-                  gap: '0.75rem',
-                  backgroundColor: 'var(--bg-surface-raised)',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: '10px',
-                  padding: '1rem 1.25rem',
-                }}
-              >
-                <div>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>1. S/N Index</span>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>
-                    #{asset.sn || 'N/A'}
-                  </div>
-                </div>
-                <div>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>2. Plant Facility</span>
-                  <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    {asset.plant || 'Vitromed'}
-                  </div>
-                </div>
-                <div>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>3. Asset No.</span>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>
-                    {asset.assetNo || 'N/A'}
-                  </div>
-                </div>
-                <div>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>17. Serial Number</span>
-                  <div style={{ fontSize: '1rem', fontWeight: 800, color: '#fbbf24', fontFamily: 'var(--font-mono)' }}>
-                    {asset.sr || 'N/A'}
-                  </div>
-                </div>
-                {showNetworkSection && (
-                  <>
-                    <div>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>11. Host-Name</span>
-                      <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-                        {asset.hostName || 'N/A'}
-                      </div>
+              <div className="asset-identity-strip">
+                <div className={`asset-identity-row-primary${showNetworkSection ? '' : ' cols-2'}`}>
+                  <div className="asset-identity-cell">
+                    <span className="asset-identity-label">1. S/N Index</span>
+                    <div
+                      className="asset-identity-value"
+                      style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8', fontFamily: 'var(--font-mono)' }}
+                    >
+                      #{asset.sn || 'N/A'}
                     </div>
-                    <div>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-faint)', textTransform: 'uppercase' }}>12. IP Address</span>
-                      <div style={{ fontSize: '1rem', fontWeight: 800, color: '#34d399', fontFamily: 'var(--font-mono)' }}>
-                        {asset.ipAddress || 'N/A'}
-                      </div>
+                  </div>
+                  <div className="asset-identity-cell">
+                    <span className="asset-identity-label">2. Plant Facility</span>
+                    <div
+                      className="asset-identity-value"
+                      style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}
+                    >
+                      {asset.plant || 'Vitromed'}
                     </div>
-                  </>
-                )}
+                    
+                  </div>
+                  {showNetworkSection && (
+                    <>
+                      <div className="asset-identity-cell">
+                        <span className="asset-identity-label">11. Host-Name</span>
+                        <div
+                          className="asset-identity-value"
+                          style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}
+                        >
+                          {asset.hostName || 'N/A'}
+                        </div>
+                      </div>
+                      <div className="asset-identity-cell">
+                        <span className="asset-identity-label">12. IP Address</span>
+                        <div
+                          className="asset-identity-value"
+                          style={{ fontSize: '0.96rem', fontWeight: 800, color: '#34d399', fontFamily: 'var(--font-mono)' }}
+                        >
+                          {asset.ipAddress || 'N/A'}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="asset-identity-row-codes">
+                  <div className="asset-identity-cell">
+                    <span className="asset-identity-label">3. Asset No.</span>
+                    <div
+                      className="asset-identity-value"
+                      style={{ fontSize: '0.96rem', fontWeight: 800, color: '#38bdf8', fontFamily: 'var(--font-mono)' }}
+                    >
+                      {asset.assetNo || 'N/A'}
+                    </div>
+                  </div>
+                  <div className="asset-identity-cell">
+                    <span className="asset-identity-label">17. Serial Number</span>
+                    <div
+                      className="asset-identity-value"
+                      style={{ fontSize: '0.96rem', fontWeight: 800, color: '#fbbf24', fontFamily: 'var(--font-mono)' }}
+                    >
+                      {asset.sr || 'N/A'}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* SECTION 1: CUSTODIAN & USER ALLOCATION (Cols 4, 5, 6, 7, 8, 9) */}
@@ -1605,7 +1762,7 @@ export default function AssetDetailsModal({
                     1. User Details
                   </h3>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                <div className="asset-detail-grid">
                   <div>
                     <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>5. User Name (Assigned):</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '2px', flexWrap: 'wrap' }}>
@@ -1725,7 +1882,7 @@ export default function AssetDetailsModal({
                       2. Network, PC Group & Security Policy
                     </h3>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                  <div className="asset-detail-grid">
                     <div>
                       <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>10. PC Group:</span>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
@@ -1793,7 +1950,7 @@ export default function AssetDetailsModal({
                   )}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                <div className="asset-detail-grid">
                   <div>
                     <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>14. System Type:</span>
                     <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
@@ -2329,7 +2486,7 @@ export default function AssetDetailsModal({
                       4. Operating System & Software Licensing
                     </h3>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                  <div className="asset-detail-grid">
                     <div>
                       <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>20. Windows:</span>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
@@ -2387,7 +2544,7 @@ export default function AssetDetailsModal({
                       5. Local Machine Credentials & Security Access
                     </h3>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                  <div className="asset-detail-grid">
                     <div>
                       <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>27. User Name (Login):</span>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
@@ -2414,7 +2571,7 @@ export default function AssetDetailsModal({
                     {showSoftware && showCredentials ? '6. Procurement, Inward & Warranty' : '4. Procurement, Inward & Warranty'}
                   </h3>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', fontSize: '0.8rem' }}>
+                <div className="asset-detail-grid">
                   <div>
                     <span style={{ color: 'var(--text-faint)', fontSize: '0.72rem' }}>18. Bill Copy & Date:</span>
                     <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
@@ -2774,22 +2931,22 @@ export default function AssetDetailsModal({
                     </div>
                   </div>
                   {showNetworkSection ? (
-                    <div className="card" style={{ padding: '1rem' }}>
+                    <div className="card" style={{ padding: '1rem', minWidth: 0 }}>
                       <span style={{ fontSize: '0.72rem', color: 'var(--text-faint)' }}>Network Host</span>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                         {asset.hostName || 'N/A'}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '2px', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                         {asset.ipAddress || 'N/A'}
                       </div>
                     </div>
                   ) : (
-                    <div className="card" style={{ padding: '1rem' }}>
+                    <div className="card" style={{ padding: '1rem', minWidth: 0 }}>
                       <span style={{ fontSize: '0.72rem', color: 'var(--text-faint)' }}>Hardware Serial & Tag</span>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fbbf24', marginTop: '0.2rem', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fbbf24', marginTop: '0.2rem', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                         {asset.sr || 'N/A'}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '2px', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                         Asset #{asset.assetNo || 'N/A'}
                       </div>
                     </div>
@@ -2865,7 +3022,7 @@ export default function AssetDetailsModal({
                       </button>
                     )}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', fontSize: '0.8rem' }}>
+                  <div className="asset-detail-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
                     <div><span style={{ color: 'var(--text-faint)' }}>Custodian:</span> <strong>{asset.userName}</strong></div>
                     <div><span style={{ color: 'var(--text-faint)' }}>Code:</span> <strong>{asset.empCode}</strong></div>
                     <div><span style={{ color: 'var(--text-faint)' }}>Email:</span> <strong>{asset.mailId}</strong></div>
@@ -2878,7 +3035,7 @@ export default function AssetDetailsModal({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                   <div className="card" style={{ padding: '1.25rem' }}>
                     <h4 style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>Warranty & Procurement</h4>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', fontSize: '0.8rem' }}>
+                    <div className="asset-detail-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
                       <div><span style={{ color: 'var(--text-faint)' }}>Warranty Details:</span> <strong>{currentAsset.warrantyDetails || 'Standard Warranty'}</strong></div>
                       <div><span style={{ color: 'var(--text-faint)' }}>Bill Copy & Date:</span> <strong>{currentAsset.billCopyDate || currentAsset.billNo || 'N/A'}</strong></div>
                       <div><span style={{ color: 'var(--text-faint)' }}>Working Condition:</span> <strong>{currentAsset.workingCondition || 'Good'}</strong></div>

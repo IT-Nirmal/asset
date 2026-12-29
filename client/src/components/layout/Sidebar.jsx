@@ -29,6 +29,7 @@ import {
   Zap,
   Package,
   Archive,
+  QrCode,
 } from 'lucide-react';
 import logo from '../photos/VitromedLogo.png';
 import { useAuth } from '../../context/AuthContext';
@@ -113,6 +114,7 @@ export default function Sidebar({
             { id: 'assets-peripherals', label: 'Peripherals & Accessories', icon: Package, count: countsByCategory?.PeripheralsTotal || 0 },
             { id: 'asset-maintenance', label: 'Repairs & Maintenance', icon: Wrench, count: stats?.maintenance, badgeColor: '#fbbf24' },
             { id: 'asset-warranty', label: 'OEM Warranty Monitor', icon: ShieldCheck, count: stats?.warrantyExpiringSoon, badgeColor: '#f87171' },
+            { id: 'physical-audit', label: 'Physical QR Audit', icon: QrCode },
             { id: 'asset-retired', label: 'Deleted & Retired Systems', icon: Archive, count: countsByCategory?.RetiredTotal ?? stats?.retiredAssets ?? 0, badgeColor: '#94a3b8' },
           ],
         },

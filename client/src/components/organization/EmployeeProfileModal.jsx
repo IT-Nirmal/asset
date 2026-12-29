@@ -32,6 +32,7 @@ import { useAuth } from '../../context/AuthContext';
 import { getEmployeeAssets, resolveCanonicalEmployee } from '../../utils/employeeAssets';
 import AssetAllocationModal from '../allocation/AssetAllocationModal';
 import UserAssetsQrModal from './UserAssetsQrModal';
+import { printEmployeeClearanceCertificate } from '../../utils/clearanceCertificate';
 
 export default function EmployeeProfileModal({
   employee: rawEmployee,
@@ -459,6 +460,30 @@ export default function EmployeeProfileModal({
                 <span>Offboard / Exit</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() =>
+                printEmployeeClearanceCertificate({
+                  employee,
+                  assets: currentAssets,
+                  returnedHistory: historyEvents,
+                })
+              }
+              className="btn btn-outline btn-xs"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                fontWeight: 600,
+                borderColor: 'rgba(16, 185, 129, 0.4)',
+                color: '#059669',
+              }}
+              title="Print Employee IT No-Dues / Clearance Certificate PDF"
+            >
+              <Printer size={13} />
+              <span>No-Dues PDF</span>
+            </button>
 
             <button
               type="button"

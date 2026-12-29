@@ -1738,3 +1738,167 @@ select.input-field {
   }
 }
 
+
+/* ==========================================================================
+   ASSETFLOW MOTION SYSTEM — Smooth Micro-Animations & Tactile Polish
+   ========================================================================== */
+
+@keyframes afPageEnter {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes afCardRise {
+  0% { opacity: 0; transform: translateY(14px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes afModalBackdrop {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes afModalPop {
+  0% { opacity: 0; transform: translateY(16px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes afGlowPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+}
+
+@keyframes afBtnShimmer {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(220%) skewX(-18deg); }
+}
+
+@keyframes afFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+/* Page & container entry */
+.page-container,
+.af-page-enter {
+  animation: afPageEnter 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Staggered KPI Cards */
+.dash-kpi-grid > * {
+  animation: afCardRise 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.dash-kpi-grid > *:nth-child(1) { animation-delay: 0.02s; }
+.dash-kpi-grid > *:nth-child(2) { animation-delay: 0.06s; }
+.dash-kpi-grid > *:nth-child(3) { animation-delay: 0.10s; }
+.dash-kpi-grid > *:nth-child(4) { animation-delay: 0.14s; }
+.dash-kpi-grid > *:nth-child(5) { animation-delay: 0.18s; }
+.dash-kpi-grid > *:nth-child(6) { animation-delay: 0.22s; }
+
+/* Interactive Hover Lift */
+.dash-kpi-card,
+.card-hoverable {
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.2s ease !important;
+}
+.dash-kpi-card:hover,
+.card-hoverable:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px -8px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(29, 78, 216, 0.08) !important;
+}
+.dash-kpi-card:active {
+  transform: translateY(-1px) scale(0.99);
+}
+
+/* Tactile Buttons with Soft Shine Sweep on Primary */
+.btn {
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 0.18s ease,
+              border-color 0.18s ease,
+              box-shadow 0.18s ease,
+              color 0.18s ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+  transform: translateX(-140%) skewX(-18deg);
+  pointer-events: none;
+}
+.btn-primary:hover:not(:disabled)::after {
+  animation: afBtnShimmer 0.72s ease;
+}
+
+/* Glassy Modals with Spring Pop */
+.modal-overlay {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: afModalBackdrop 0.18s ease-out both;
+}
+.modal-content {
+  animation: afModalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Smooth Live Dot Pulse */
+.pulse-dot {
+  animation: afGlowPulse 2.1s infinite ease-in-out;
+}
+
+/* Subtle Table Row Slide/Highlight */
+tbody tr {
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+tbody tr:hover {
+  box-shadow: inset 3px 0 0 0 var(--primary);
+}
+
+/* Floating Scroll-to-Top Pill */
+.af-scroll-top {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--primary);
+  box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 60;
+  animation: afModalPop 0.2s ease both;
+  transition: transform 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+.af-scroll-top:hover {
+  background: var(--primary);
+  color: #ffffff;
+  transform: translateY(-3px);
+}
+
+/* Respect user reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .page-container,
+  .af-page-enter,
+  .dash-kpi-grid > *,
+  .modal-overlay,
+  .modal-content,
+  .pulse-dot,
+  .btn-primary::after,
+  .af-scroll-top {
+    animation: none !important;
+    transition: none !important;
+  }
+}

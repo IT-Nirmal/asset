@@ -5,6 +5,11 @@
 
 const API_BASE = '/api';
 
+const readAuthStorage = (key) => {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+};
+
 async function request(endpoint, options = {}) {
   const { params, body, headers = {}, ...customConfig } = options;
   let url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
@@ -22,8 +27,12 @@ async function request(endpoint, options = {}) {
     }
   }
 
-  const token = typeof window !== 'undefined' ? localStorage.getItem('itam_token') : null;
-  const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+  const token = readAuthStorage('itam_token');
+  const activePlant = readAuthStorage('itam_active_plant');
+  const authHeaders = {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(activePlant ? { 'X-Active-Plant': activePlant } : {}),
+  };
 
   const config = {
     method: options.method || 'GET',
@@ -111,9 +120,13 @@ export const api = {
   seedSampleMasterRow: () => http.post('/assets/seed/sample-master-row'),
   getExportMasterCSVUrl: () => '/api/assets/export-master-csv',
   async exportAssetsCsv() {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('itam_token') : null;
+    const token = readAuthStorage('itam_token');
+    const activePlant = readAuthStorage('itam_active_plant');
     const res = await fetch('/api/assets/export-master-csv', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(activePlant ? { 'X-Active-Plant': activePlant } : {}),
+      },
     });
     if (!res.ok) throw new Error(`Export failed: HTTP ${res.status}`);
     const blob = await res.blob();
@@ -282,7 +295,7 @@ export const api = {
   testSmtpSettings: (data) => http.post('/settings/smtp/test', data),
 
   // 14. Authentication & User Management
-  login: (email, password) => http.post('/auth/login', { email, password }),
+  login: (email, password, rememberMe = false) => http.post('/auth/login', { email, password, rememberMe }),
   forgotPasswordOtp: (identifier) => http.post('/auth/forgot-password', { identifier }),
   verifyResetOtp: (identifier, otp) => http.post('/auth/verify-otp', { identifier, otp }),
   resetPasswordWithOtp: (identifier, otp, newPassword) =>
@@ -308,9 +321,13 @@ export const api = {
   getAuditLogs: (params) => http.get('/audit-logs', params),
   async exportAuditLogsCsv(params = {}) {
     const query = new URLSearchParams({ ...params, export: 'csv' }).toString();
-    const token = typeof window !== 'undefined' ? localStorage.getItem('itam_token') : null;
+    const token = readAuthStorage('itam_token');
+    const activePlant = readAuthStorage('itam_active_plant');
     const res = await fetch(`/api/audit-logs?${query}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(activePlant ? { 'X-Active-Plant': activePlant } : {}),
+      },
     });
     if (!res.ok) {
       throw new Error(`Export failed: HTTP ${res.status}`);
@@ -325,6 +342,30 @@ export const api = {
     document.body.removeChild(link);
     window.URL.revokeObjectURL(downloadUrl);
   },
+
+  // 16. Advanced Enterprise Features (localpic Photos, Inter-Plant, Comparison, Physical Audit, Alerts, TCO)
+  getAssetPhotos: (assetId) => http.get(`/assets/${assetId}/photos`),
+  uploadAssetPhoto: (assetId, payload) => http.post(`/assets/${assetId}/photos`, payload),
+  deleteAssetPhoto: (assetId, photoId) => http.delete(`/assets/${assetId}/photos/${photoId}`),
+  getLocalPicUrl: (url) => {
+    const token = readAuthStorage('itam_token');
+    if (!url) return '';
+    return token ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : url;
+  },
+
+  getInterPlantTransfers: () => http.get('/inter-plant-transfers'),
+  createInterPlantTransfer: (payload) => http.post('/inter-plant-transfers', payload),
+  getPlantComparison: () => http.get('/features/plant-comparison'),
+
+  getPhysicalAuditSummary: () => http.get('/features/physical-audit/summary'),
+  verifyPhysicalAuditAsset: (payload) => http.post('/features/physical-audit/verify', payload),
+
+  getAlertConfig: () => http.get('/features/alerts/config'),
+  updateAlertConfig: (payload) => http.put('/features/alerts/config', payload),
+  previewAlertDigest: () => http.get('/features/alerts/preview'),
+  runAlertDigestNow: (force = false) => http.post('/features/alerts/run-now', { force }),
+
+  getAssetTco: (assetId) => http.get(`/features/assets/${assetId}/tco`),
 
   // Aliases for seamless legacy usage
   acknowledgeAsset(id, data) { return this.acknowledgeAssetReceipt(id, data); },

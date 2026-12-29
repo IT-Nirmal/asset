@@ -6,6 +6,8 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { connectDB, isDBConnected } from './config/db.js';
 import assetRoutes from './routes/assetRoutes.js';
+import featureRoutes from './routes/featureRoutes.js';
+import { startAlertScheduler } from './utils/alertScheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,7 +43,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// API Routes
+// API Routes (feature routes before generic /:id asset catch-all)
+app.use('/api', featureRoutes);
 app.use('/api', assetRoutes);
 
 // Serve frontend static build if available
@@ -101,6 +104,7 @@ const startServer = async () => {
           process.env.NODE_ENV || 'development'
         } mode`
       );
+      startAlertScheduler();
     });
 
   } catch (error) {

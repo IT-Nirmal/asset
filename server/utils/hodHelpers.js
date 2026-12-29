@@ -32,16 +32,21 @@ export const ensureDepartmentHodAccount = async (dept) => {
   const deptId = dept._id || dept.id;
   const expectedName = buildHodAccountName(dept);
   const expectedCode = buildHodAccountCode(dept);
-  const expectedLocation = dept.location || 'Vitromed';
+  const deptSite = dept.site || 'Baisgodam';
+  const expectedLocation = dept.location || (deptSite === 'Sitapura' ? 'Sitapura' : 'Vitromed');
 
   let hodAccount = null;
 
   if (dept.hodAccountEmployeeId) {
     hodAccount = await Employee.findById(dept.hodAccountEmployeeId);
+    if (hodAccount && (hodAccount.site || 'Baisgodam') !== deptSite) {
+      hodAccount = null;
+    }
   }
 
   if (!hodAccount) {
     hodAccount = await Employee.findOne({
+      site: deptSite,
       $or: [
         { employeeId: expectedCode },
         { empCode: expectedCode },
@@ -51,14 +56,15 @@ export const ensureDepartmentHodAccount = async (dept) => {
   }
 
   if (!hodAccount) {
-    // Guarantee unique employeeId if another department somehow shares the normalized code
+    // Guarantee unique employeeId within the same site
     let uniqueCode = expectedCode;
-    const conflict = await Employee.findOne({ employeeId: uniqueCode });
+    const conflict = await Employee.findOne({ site: deptSite, employeeId: uniqueCode });
     if (conflict) {
       uniqueCode = `${expectedCode}-${String(deptId).slice(-4).toUpperCase()}`;
     }
 
     hodAccount = await Employee.create({
+      site: deptSite,
       employeeId: uniqueCode,
       empCode: uniqueCode,
       name: expectedName,
@@ -114,8 +120,9 @@ export const ensureDepartmentHodAccount = async (dept) => {
 /**
  * Ensure every department in the database has a linked HOD common-asset slot.
  */
-export const ensureAllDepartmentHodAccounts = async () => {
-  const departments = await Department.find().sort({ name: 1 });
+export const ensureAllDepartmentHodAccounts = async (site = null) => {
+  const query = site ? { site } : {};
+  const departments = await Department.find(query).sort({ name: 1 });
   const result = [];
   for (const dept of departments) {
     const hodAccount = await ensureDepartmentHodAccount(dept);
@@ -206,15 +213,23 @@ export const resolveUserHodDepartments = async (user) => {
 
   if (empConditions.length === 0) return [];
 
-  const matchedEmps = await Employee.find({
+  const empQuery = {
     isHodAccount: { $ne: true },
     $or: empConditions,
-  });
+  };
+  if (user.role !== 'Super Admin') {
+    empQuery.site = user.site || 'Baisgodam';
+  }
+  const matchedEmps = await Employee.find(empQuery);
 
   if (!matchedEmps || matchedEmps.length === 0) return [];
 
   const empIds = matchedEmps.map((e) => String(e._id || e.id));
-  const depts = await Department.find({ hodEmployeeId: { $in: empIds } }).sort({ name: 1 });
+  const deptQuery = { hodEmployeeId: { $in: empIds } };
+  if (user.role !== 'Super Admin') {
+    deptQuery.site = user.site || 'Baisgodam';
+  }
+  const depts = await Department.find(deptQuery).sort({ name: 1 });
   if (!depts || depts.length === 0) return [];
 
   const resolved = [];

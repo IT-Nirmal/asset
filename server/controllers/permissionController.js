@@ -7,6 +7,7 @@ import {
   resolveUserPermissions,
 } from '../middleware/permissionMiddleware.js';
 import { normalizeRole } from '../middleware/auth.js';
+import { canAccessSiteRecord, sendCrossSiteDenied } from '../utils/siteScope.js';
 
 /**
  * @desc Get global Role-Permission Matrix
@@ -116,8 +117,8 @@ export const getUserPermissionsHandler = async (req, res) => {
     }
 
     const user = await User.findById(targetUserId).select('-password');
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+    if (!user || !canAccessSiteRecord(user, req)) {
+      return sendCrossSiteDenied(res, 'User');
     }
 
     const effective = await resolveUserPermissions(user);

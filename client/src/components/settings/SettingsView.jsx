@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useToast } from '../common/Toast';
+import AutomatedAlertsCard from './AutomatedAlertsCard';
 
 export default function SettingsView({ onRefreshMaster }) {
   const toast = useToast();
@@ -984,6 +985,7 @@ export default function SettingsView({ onRefreshMaster }) {
               </ul>
             </div>
           </div>
+          <AutomatedAlertsCard />
         </div>
       )}
     </div>

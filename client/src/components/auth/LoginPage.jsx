@@ -9,10 +9,10 @@ export default function LoginPage() {
   const { login, loading } = useAuth();
   const toast = useToast();
 
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Admin@123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   // Forgot Password / OTP Reset state: 'login' | 'request' | 'verify' | 'reset'
@@ -142,7 +142,7 @@ export default function LoginPage() {
     }
 
     try {
-      const res = await login(username.trim(), password.trim());
+      const res = await login(username.trim(), password.trim(), rememberMe);
       if (res && res.success) {
         toast.success(`Signed in as ${res.user?.name || 'Administrator'}`, 'Welcome');
       }
@@ -150,13 +150,6 @@ export default function LoginPage() {
       setErrorMessage(err.message || 'Invalid credentials. Please verify your username and password.');
       toast.error(err.message || 'Authentication failed', 'Sign In Error');
     }
-  };
-
-  const handleFillAdmin = () => {
-    setUsername('admin');
-    setPassword('Admin@123');
-    setErrorMessage('');
-    toast.info('Admin credentials auto-filled', 'Quick Access');
   };
 
   return (
@@ -225,7 +218,7 @@ export default function LoginPage() {
           )}
 
           {authView === 'login' && (
-          <form onSubmit={handleSubmit} className="login-form" noValidate>
+          <form onSubmit={handleSubmit} className="login-form" autoComplete="off" noValidate>
             {/* Username Field */}
             <div className="login-field-group">
               <label htmlFor="login-username" className="login-field-label">
@@ -243,8 +236,8 @@ export default function LoginPage() {
                     setUsername(e.target.value);
                     if (errorMessage) setErrorMessage('');
                   }}
-                  placeholder="admin or username@vitromed.com"
-                  autoComplete="username"
+                  placeholder="Enter your email or username"
+                  autoComplete="off"
                   className="login-text-input"
                   autoFocus
                   required
@@ -279,7 +272,7 @@ export default function LoginPage() {
                     if (errorMessage) setErrorMessage('');
                   }}
                   placeholder="Enter your password"
-                  autoComplete="current-password"
+                  autoComplete="new-password"
                   className="login-text-input has-toggle"
                   required
                 />
@@ -295,7 +288,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Options Row: Remember Me & Quick Helper */}
+            {/* Options Row: Remember Me */}
             <div className="login-options-bar">
               <label className="login-checkbox-label">
                 <input
@@ -306,15 +299,6 @@ export default function LoginPage() {
                 />
                 <span>Remember me</span>
               </label>
-
-              <button
-                type="button"
-                onClick={handleFillAdmin}
-                className="login-helper-link"
-                title="Fill default admin credentials"
-              >
-                Auto-fill Admin
-              </button>
             </div>
 
             {/* Submit Action Button */}
@@ -527,14 +511,6 @@ export default function LoginPage() {
                 </button>
               </div>
             </form>
-          )}
-
-          {/* Discreet Credentials Helper */}
-          {authView === 'login' && (
-          <div className="login-creds-hint">
-            <span>Default Administrator: </span>
-            <code>admin</code> / <code>Admin@123</code>
-          </div>
           )}
         </div>
 

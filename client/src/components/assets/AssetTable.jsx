@@ -126,6 +126,43 @@ export default function AssetTable({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [savedFilters, setSavedFilters] = useState(() => {
+    try {
+      const raw = localStorage.getItem('itam_saved_asset_filters');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const handleSaveCurrentFilter = () => {
+    const label = window.prompt('Name this filter view (e.g. "IT Laptops Available"):');
+    if (!label || !label.trim()) return;
+    const entry = {
+      id: Date.now(),
+      name: label.trim().slice(0, 40),
+      statusFilter,
+      deviceTypeFilter,
+      deptFilter,
+      locationFilter,
+      localSearch,
+    };
+    const next = [entry, ...savedFilters].slice(0, 8);
+    setSavedFilters(next);
+    localStorage.setItem('itam_saved_asset_filters', JSON.stringify(next));
+  };
+  const applySavedFilter = (f) => {
+    setStatusFilter(f.statusFilter || 'All');
+    setDeviceTypeFilter(f.deviceTypeFilter || 'All');
+    setDeptFilter(f.deptFilter || 'All');
+    setLocationFilter(f.locationFilter || 'All');
+    setLocalSearch(f.localSearch || '');
+    setCurrentPage(1);
+  };
+  const removeSavedFilter = (id) => {
+    const next = savedFilters.filter((f) => f.id !== id);
+    setSavedFilters(next);
+    localStorage.setItem('itam_saved_asset_filters', JSON.stringify(next));
+  };
   const isServerPage = categoryFilter === 'assets-servers' || categoryFilter === 'Server';
 
   // Combine local table search with global header search
@@ -370,6 +407,52 @@ export default function AssetTable({
 
   return (
     <div style={{ width: '100%' }}>
+      {/* Saved Filters Bar */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+        <button
+          type="button"
+          onClick={handleSaveCurrentFilter}
+          className="btn btn-outline btn-xs"
+          style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem' }}
+          title="Save current filters for quick reuse"
+        >
+          + Save Filter
+        </button>
+        {savedFilters.map((f) => (
+          <span
+            key={f.id}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+              padding: '0.18rem 0.5rem',
+              borderRadius: '999px',
+              fontSize: '0.7rem',
+              fontWeight: 600,
+              backgroundColor: 'var(--bg-surface-raised)',
+              border: '1px solid var(--border-default)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => applySavedFilter(f)}
+              style={{ border: 'none', background: 'transparent', color: 'inherit', fontWeight: 600, fontSize: '0.7rem', cursor: 'pointer', padding: 0 }}
+            >
+              {f.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => removeSavedFilter(f.id)}
+              style={{ border: 'none', background: 'transparent', color: 'var(--text-faint)', cursor: 'pointer', padding: 0, lineHeight: 1 }}
+              title="Remove saved filter"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+
       {/* Controls & Filter Toolbar */}
       <div
         className="card"

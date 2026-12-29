@@ -17,6 +17,8 @@ import {
   LogOut,
   ShieldAlert,
   Activity,
+  Building2,
+  Keyboard,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../common/Toast';
@@ -39,8 +41,9 @@ export default function Header({
   onSelectAsset,
   onSelectEmployee,
   onNavigate,
+  onOpenShortcuts,
 }) {
-  const { user, logout } = useAuth();
+  const { user, logout, isSuperAdmin, availableSites, activePlant, setActivePlant, userSite } = useAuth();
   const toast = useToast();
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,6 +54,12 @@ export default function Header({
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem('it_asset_theme') || 'light';
   });
+  const [liveTime, setLiveTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const t = setInterval(() => setLiveTime(new Date()), 30000);
+    return () => clearInterval(t);
+  }, []);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
 
   const searchInputRef = useRef(null);
@@ -235,6 +244,7 @@ export default function Header({
       'network-devices': ['Infrastructure', 'Network & Racks'],
       reports: ['Auditing', 'Compliance Reports'],
       'audit-logs': ['Auditing', 'System Audit Trail'],
+      'physical-audit': ['Operations', 'Physical QR Audit'],
     };
     return map[activePage] || ['System', 'Overview'];
   };
@@ -360,8 +370,86 @@ export default function Header({
           </button>
         )}
 
+        {/* Command Palette Quick Actions (Ctrl+K with empty query or ">" prefix) */}
+        {searchFocused && (!globalSearch?.trim() || globalSearch.trim().startsWith('>')) && (() => {
+          const cmdFilter = (globalSearch || '').trim().replace(/^>\s*/, '').toLowerCase();
+          const quickCommands = [
+            { label: 'Go to Dashboard', action: () => onNavigate && onNavigate('dashboard') },
+            { label: 'Add New Asset (Inward)', action: () => onOpenAddAsset && onOpenAddAsset() },
+            { label: 'Open Bulk Excel Importer', action: () => onOpenBulkInward && onOpenBulkInward() },
+            { label: 'Open Physical QR Audit', action: () => onNavigate && onNavigate('physical-audit') },
+            { label: 'Open Transfers & Handovers', action: () => onNavigate && onNavigate('asset-transfer') },
+            { label: 'Open Repairs & Maintenance', action: () => onNavigate && onNavigate('asset-maintenance') },
+            { label: 'Open OEM Warranty Monitor', action: () => onNavigate && onNavigate('asset-warranty') },
+            { label: 'Open Hardware Master Fleet', action: () => onNavigate && onNavigate('assets-all') },
+            ...(isSuperAdmin
+              ? [
+                  { label: 'Switch Plant → All Plants', action: () => setActivePlant('ALL') },
+                  { label: 'Switch Plant → Baisgodam (22 Godam)', action: () => setActivePlant('Baisgodam') },
+                  { label: 'Switch Plant → Sitapura', action: () => setActivePlant('Sitapura') },
+                ]
+              : []),
+          ].filter((c) => !cmdFilter || c.label.toLowerCase().includes(cmdFilter));
+
+          if (quickCommands.length === 0) return null;
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                left: 0,
+                minWidth: '320px',
+                maxWidth: '90vw',
+                marginTop: '6px',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-focus)',
+                borderRadius: 'var(--radius-lg)',
+                boxShadow: 'var(--shadow-xl)',
+                zIndex: 100,
+                overflow: 'hidden',
+              }}
+            >
+              <div style={{ padding: '0.45rem 0.75rem', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', backgroundColor: 'var(--bg-surface-raised)', borderBottom: '1px solid var(--border-subtle)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Quick Commands (Ctrl+K)
+              </div>
+              {quickCommands.map((cmd, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    cmd.action();
+                    if (setGlobalSearch) setGlobalSearch('');
+                    setSearchFocused(false);
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '0.52rem 0.85rem',
+                    border: 'none',
+                    borderBottom: '1px solid var(--border-subtle)',
+                    background: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    whiteSpace: 'nowrap',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <span>{cmd.label}</span>
+                  <ArrowRight size={12} color="var(--text-faint)" />
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+
         {/* Live Instant Search Dropdown: Users & Assets */}
-        {searchFocused && Boolean((globalSearch || '').trim()) && (
+        {searchFocused && Boolean((globalSearch || '').trim()) && !globalSearch.trim().startsWith('>') && (
           <div
             style={{
               position: 'absolute',
@@ -727,6 +815,98 @@ export default function Header({
 
       {/* Right Controls */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0 }}>
+        {/* Live IST Clock & Shortcuts Trigger */}
+        <div
+          className="hide-on-mobile"
+          title={liveTime.toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}
+          style={{
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-muted)',
+            padding: '0.26rem 0.55rem',
+            borderRadius: 'var(--radius-full)',
+            backgroundColor: 'var(--bg-surface-raised)',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          {liveTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}
+        </div>
+
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="btn btn-ghost btn-icon hide-on-mobile"
+            style={{ width: '32px', height: '32px' }}
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+          >
+            <Keyboard size={15} />
+          </button>
+        )}
+
+        {/* Plant Scope Switcher (Super Admin) / Locked Plant Badge (Admin & User) */}
+        {isSuperAdmin ? (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              height: '32px',
+              padding: '0 0.55rem',
+              borderRadius: 'var(--radius-full)',
+              backgroundColor: activePlant === 'Sitapura' ? 'rgba(139, 92, 246, 0.12)' : activePlant === 'Baisgodam' ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-surface-raised)',
+              border: `1px solid ${activePlant === 'Sitapura' ? 'rgba(139, 92, 246, 0.35)' : activePlant === 'Baisgodam' ? 'rgba(14, 165, 233, 0.35)' : 'var(--border-default)'}`,
+              color: 'var(--text-primary)',
+            }}
+            title="Switch active plant workspace (Super Admin)"
+          >
+            <Building2 size={13} style={{ color: activePlant === 'Sitapura' ? '#7c3aed' : activePlant === 'Baisgodam' ? '#0284c7' : 'var(--text-muted)', flexShrink: 0 }} />
+            <select
+              value={activePlant}
+              onChange={(e) => setActivePlant(e.target.value)}
+              aria-label="Active Plant Workspace"
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: '0.73rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                outline: 'none',
+                paddingRight: '0.2rem',
+              }}
+            >
+              <option value="ALL">All Plants</option>
+              {(availableSites || []).map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.label || s.code}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '0.28rem 0.65rem',
+              borderRadius: 'var(--radius-full)',
+              backgroundColor: userSite === 'Sitapura' ? 'rgba(139, 92, 246, 0.12)' : 'rgba(14, 165, 233, 0.12)',
+              color: userSite === 'Sitapura' ? '#7c3aed' : '#0284c7',
+              border: `1px solid ${userSite === 'Sitapura' ? 'rgba(139, 92, 246, 0.3)' : 'rgba(14, 165, 233, 0.3)'}`,
+            }}
+            title={`Assigned Plant: ${userSite} (Isolated Workspace)`}
+          >
+            <Building2 size={12} />
+            <span>{(availableSites || []).find((s) => s.code === userSite)?.label || userSite}</span>
+          </div>
+        )}
+
         {/* System Health Badge */}
         <div
           style={{

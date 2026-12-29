@@ -9,6 +9,14 @@ import {
 import { recordAuditLog } from '../utils/auditService.js';
 import { normalizeRole } from '../middleware/auth.js';
 import { resolveUserHodDepartments, checkAssetUserAccess } from '../utils/hodHelpers.js';
+import {
+  DEFAULT_SITE,
+  applySiteScope,
+  canAccessSiteRecord,
+  sanitizeSiteInUpdatePayload,
+  sendCrossSiteDenied,
+  getSiteDocPrefix,
+} from '../utils/siteScope.js';
 
 // ==========================================
 // MAINTENANCECONTROLLER
@@ -62,8 +70,8 @@ export const getMaintenance = async (req, res) => {
       }
     }
 
-    const tickets = await Maintenance.find(query)
-      .populate('assetId', 'assetNo sr make model deviceType category status plant userName department')
+    const tickets = await Maintenance.find(applySiteScope(query, req))
+      .populate('assetId', 'assetNo sr make model deviceType category status site plant userName department')
       .sort({ reportedDate: -1, createdAt: -1 });
 
     res.status(200).json({ success: true, count: tickets.length, data: tickets });
@@ -75,8 +83,8 @@ export const getMaintenance = async (req, res) => {
 export const getMaintenanceById = async (req, res) => {
   try {
     const ticket = await Maintenance.findById(req.params.id)
-      .populate('assetId', 'assetNo sr make model deviceType category status plant userName department warrantyStartDate warrantyEndDate purchaseDate');
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+      .populate('assetId', 'assetNo sr make model deviceType category status site plant userName department warrantyStartDate warrantyEndDate purchaseDate');
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
     res.status(200).json({ success: true, data: ticket });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -127,12 +135,13 @@ export const createMaintenance = async (req, res) => {
       asset = await Asset.findById(assetId);
     }
     if (!asset && assetTag) {
-      asset = await Asset.findOne({ $or: [{ assetNo: assetTag }, { sr: assetTag }] });
+      asset = await Asset.findOne(applySiteScope({ $or: [{ assetNo: assetTag }, { sr: assetTag }] }, req));
     }
 
-    if (!asset) {
-      return res.status(404).json({ success: false, message: 'Target asset not found for maintenance' });
+    if (!asset || !canAccessSiteRecord(asset, req)) {
+      return sendCrossSiteDenied(res, 'Target asset');
     }
+    const targetSite = asset.site || DEFAULT_SITE;
 
     if (['Retired', 'Disposed'].includes(asset.status)) {
       return res.status(400).json({
@@ -155,13 +164,15 @@ export const createMaintenance = async (req, res) => {
     }
 
     if (!maintenanceId) {
-      const highestTicket = await Maintenance.findOne({ maintenanceId: /^MNT-VIT-\d+$/ }).sort({ maintenanceId: -1 });
+      const prefix = getSiteDocPrefix(targetSite);
+      const regex = new RegExp(`^MNT-${prefix}-\\d+$`);
+      const highestTicket = await Maintenance.findOne({ maintenanceId: regex }).sort({ maintenanceId: -1 });
       let nextNum = 101;
       if (highestTicket && highestTicket.maintenanceId) {
-        const num = parseInt(highestTicket.maintenanceId.replace('MNT-VIT-', ''), 10);
+        const num = parseInt(highestTicket.maintenanceId.replace(`MNT-${prefix}-`, ''), 10);
         if (!isNaN(num)) nextNum = num + 1;
       }
-      maintenanceId = `MNT-VIT-${String(nextNum).padStart(6, '0')}`;
+      maintenanceId = `MNT-${prefix}-${String(nextNum).padStart(6, '0')}`;
     }
 
     const hasCustodian = asset.userName && asset.userName !== 'Unassigned';
@@ -170,6 +181,7 @@ export const createMaintenance = async (req, res) => {
     const dept = hasCustodian ? asset.department : (req.body.department || 'General');
 
     const newTicket = await Maintenance.create({
+      site: targetSite,
       maintenanceId,
       ticketId: maintenanceId,
       assetId: asset._id,
@@ -243,6 +255,7 @@ export const createMaintenance = async (req, res) => {
     });
 
     await Notification.create({
+      site: targetSite,
       title: 'Maintenance Issue Reported',
       message: `${reportedBy || 'Employee'} reported an issue on ${asset.assetNo || asset.sr} (${asset.make} ${asset.model}): ${desc}`,
       type: 'maintenance',
@@ -263,9 +276,9 @@ export const createMaintenance = async (req, res) => {
 export const updateMaintenance = async (req, res) => {
   try {
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
-    const updated = await Maintenance.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const updated = await Maintenance.findByIdAndUpdate(req.params.id, sanitizeSiteInUpdatePayload(req.body, req), { new: true });
     res.status(200).json({ success: true, data: updated, message: 'Maintenance record updated successfully' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -276,7 +289,7 @@ export const diagnoseMaintenance = async (req, res) => {
   try {
     const { diagnosis, rootCause, recommendedAction, diagnosedBy, actorName } = req.body;
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
     ticket.diagnosis = diagnosis || ticket.diagnosis;
     ticket.rootCause = rootCause || ticket.rootCause;
@@ -336,7 +349,7 @@ export const startRepairMaintenance = async (req, res) => {
     } = req.body;
 
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
     if (repairType) ticket.repairType = repairType;
     if (isOutsideRepair !== undefined) {
@@ -396,7 +409,7 @@ export const qcMaintenance = async (req, res) => {
   try {
     const { qcResult, qcNotes, qcBy, actorName } = req.body;
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
     if (!qcResult || !['Passed', 'Failed'].includes(qcResult)) {
       return res.status(400).json({ success: false, message: 'QC Result must be either "Passed" or "Failed"' });
@@ -464,7 +477,7 @@ export const completeMaintenance = async (req, res) => {
       poAttachment,
     } = req.body;
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
     if (ticket.qcResult !== 'Passed' || ticket.status !== 'Ready') {
       return res.status(400).json({
@@ -618,7 +631,7 @@ export const cancelMaintenance = async (req, res) => {
   try {
     const { cancelReason, actorName } = req.body;
     const ticket = await Maintenance.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
+    if (!ticket || !canAccessSiteRecord(ticket, req)) return sendCrossSiteDenied(res, 'Maintenance record');
 
     ticket.status = 'Cancelled';
     ticket.history.unshift({
@@ -657,7 +670,7 @@ export const reportAssetIssue = async (req, res) => {
     const { issue, issueDescription, issueCategory = 'Hardware', priority = 'Medium', reportedBy, notes, actorName } = req.body;
 
     const asset = await Asset.findById(id);
-    if (!asset) return res.status(404).json({ success: false, message: 'Asset record not found' });
+    if (!asset || !canAccessSiteRecord(asset, req)) return sendCrossSiteDenied(res, 'Asset record');
 
     let hodReporterLabel = null;
     if (req.user && normalizeRole(req.user.role) === 'User') {
@@ -689,7 +702,7 @@ export const reportAssetIssue = async (req, res) => {
 
 export const getAssetMaintenanceHistory = async (req, res) => {
   try {
-    const tickets = await Maintenance.find({ assetId: req.params.id }).sort({ reportedDate: -1, createdAt: -1 });
+    const tickets = await Maintenance.find(applySiteScope({ assetId: req.params.id }, req)).sort({ reportedDate: -1, createdAt: -1 });
     res.status(200).json({ success: true, count: tickets.length, data: tickets });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -700,6 +713,8 @@ export const resolveMaintenance = completeMaintenance;
 
 export const deleteMaintenance = async (req, res) => {
   try {
+    const existing = await Maintenance.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Maintenance record');
     const ticket = await Maintenance.findByIdAndDelete(req.params.id);
     if (!ticket) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
     res.status(200).json({ success: true, message: `Ticket ${ticket.maintenanceId || ticket.ticketId} deleted` });

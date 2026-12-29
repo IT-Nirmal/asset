@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useToast } from '../common/Toast';
+import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../common/LoadingAnimation';
 import { compareSortValues, getMakeModelLabel } from '../../utils/tableSort';
 import TransferStatusBadge from './TransferStatusBadge';
 import TransferForm from './TransferForm';
 import TransferDetailsModal from './TransferDetailsModal';
 import TransferHandoverDocument from './TransferHandoverDocument';
+import InterPlantTransferModal from './InterPlantTransferModal';
 
 const STATUS_TABS = [
   'All',
@@ -31,7 +33,9 @@ const STATUS_TABS = [
 ];
 
 export default function TransferRegister({ onRefresh }) {
+  const { isSuperAdmin } = useAuth();
   const toast = useToast();
+  const [showInterPlantModal, setShowInterPlantModal] = useState(false);
   const [transfers, setTransfers] = useState([]);
   const [assets, setAssets] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -235,6 +239,18 @@ export default function TransferRegister({ onRefresh }) {
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             Refresh
           </button>
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowInterPlantModal(true)}
+              className="btn btn-outline btn-sm"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', borderColor: '#7c3aed', color: '#7c3aed' }}
+            >
+              <ArrowRightLeft size={14} />
+              Inter-Plant Transfer
+            </button>
+          )}
 
           <button
             type="button"
@@ -635,6 +651,18 @@ export default function TransferRegister({ onRefresh }) {
             deviceType: selectedTransferForPrint.assetCategory,
           }}
           onClose={() => setSelectedTransferForPrint(null)}
+        />
+      )}
+
+      {showInterPlantModal && (
+        <InterPlantTransferModal
+          isOpen={showInterPlantModal}
+          onClose={() => setShowInterPlantModal(false)}
+          assets={assets}
+          onSuccess={() => {
+            loadData();
+            if (onRefresh) onRefresh();
+          }}
         />
       )}
     </div>

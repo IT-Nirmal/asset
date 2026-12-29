@@ -33,25 +33,34 @@ const resolveUserPersonalEmployeeIds = async (user) => {
 
   if (conds.length === 0) return [];
 
-  const emps = await Employee.find({
+  const empQuery = {
     isHodAccount: { $ne: true },
     $or: conds,
-  });
+  };
+  if (normalizeRole(user.role) !== 'Super Admin') {
+    empQuery.site = user.site || 'Baisgodam';
+  }
+  const emps = await Employee.find(empQuery);
   return emps.map((e) => String(e._id || e.id));
 };
 
 /**
  * Build a Prisma/Mongo-compatible query filter so each user ONLY sees notifications meant for them.
- * - Super Admin / Admin: sees all notifications (including untargeted legacy records & Admin alerts).
- * - Regular User / HOD: sees only notifications targeted to their personal user/employee identity
- *   OR any department HOD common-asset slot they currently hold.
+ * - Super Admin: sees all notifications (further scoped by active plant switcher at call site).
+ * - Admin: sees all notifications belonging to their own plant.
+ * - Regular User / HOD: sees only notifications in their own plant targeted to their personal
+ *   user/employee identity OR any department HOD common-asset slot they currently hold.
  */
 export const buildNotificationAudienceQuery = async (user) => {
   if (!user) return { id: '__NONE__' };
 
   const role = normalizeRole(user.role);
-  if (role === 'Super Admin' || role === 'Admin') {
+  if (role === 'Super Admin') {
     return {};
+  }
+  const userSite = user.site || 'Baisgodam';
+  if (role === 'Admin') {
+    return { site: userSite };
   }
 
   const [personalEmpIds, hodDepartments] = await Promise.all([
@@ -92,7 +101,7 @@ export const buildNotificationAudienceQuery = async (user) => {
     return { id: '__NONE__' };
   }
 
-  return { $or: orConditions };
+  return { site: userSite, $or: orConditions };
 };
 
 /**
@@ -101,7 +110,11 @@ export const buildNotificationAudienceQuery = async (user) => {
 export const canUserAccessNotification = async (notif, user) => {
   if (!notif || !user) return false;
   const role = normalizeRole(user.role);
-  if (role === 'Super Admin' || role === 'Admin') return true;
+  if (role === 'Super Admin') return true;
+  const userSite = user.site || 'Baisgodam';
+  const notifSite = notif.site || 'Baisgodam';
+  if (notifSite !== userSite) return false;
+  if (role === 'Admin') return true;
 
   const [personalEmpIds, hodDepartments] = await Promise.all([
     resolveUserPersonalEmployeeIds(user),

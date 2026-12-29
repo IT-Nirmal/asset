@@ -13,6 +13,13 @@ import {
   buildTransferRecipientAndHodConditions,
   classifyTransferForHod,
 } from '../utils/hodHelpers.js';
+import {
+  DEFAULT_SITE,
+  applySiteScope,
+  canAccessSiteRecord,
+  sendCrossSiteDenied,
+  getSiteDocPrefix,
+} from '../utils/siteScope.js';
 
 const cleanMatchValue = (val) => {
   const s = String(val || '').trim();
@@ -120,7 +127,7 @@ export const getTransfers = async (req, res) => {
       }
     }
 
-    const rawTransfers = await Transfer.find(query).sort({ createdAt: -1 });
+    const rawTransfers = await Transfer.find(applySiteScope(query, req)).sort({ createdAt: -1 });
     const transfers = userHodDepts.length > 0
       ? rawTransfers.map((t) => {
           const obj = typeof t.toObject === 'function' ? t.toObject() : { ...t };
@@ -151,8 +158,8 @@ export const getTransferById = async (req, res) => {
   try {
     const transfer = await findTransferByIdOrCode(req.params.id);
 
-    if (!transfer) {
-      return res.status(404).json({ success: false, message: 'Transfer record not found' });
+    if (!transfer || !canAccessSiteRecord(transfer, req)) {
+      return sendCrossSiteDenied(res, 'Transfer record');
     }
 
     res.status(200).json({ success: true, data: transfer });
@@ -192,9 +199,10 @@ export const createTransfer = async (req, res) => {
     }
 
     const asset = await Asset.findById(assetId);
-    if (!asset) {
-      return res.status(404).json({ success: false, message: 'Asset not found' });
+    if (!asset || !canAccessSiteRecord(asset, req)) {
+      return sendCrossSiteDenied(res, 'Asset');
     }
+    const targetSite = asset.site || DEFAULT_SITE;
 
     // Rule 1: Only Assigned assets can be transferred
     if (asset.status !== 'Assigned') {
@@ -216,10 +224,11 @@ export const createTransfer = async (req, res) => {
       });
     }
 
-    // Destination employee lookup (if ID or code provided, verify active)
+    // Destination employee lookup within the same plant (if ID or code provided, verify active)
     let destEmp = null;
     if (toEmployeeId) {
       destEmp = await Employee.findOne({
+        site: targetSite,
         $or: [
           { _id: toEmployeeId },
           { employeeId: toEmployeeId },
@@ -227,9 +236,9 @@ export const createTransfer = async (req, res) => {
         ],
       });
     } else if (toEmpCode) {
-      destEmp = await Employee.findOne({ employeeId: toEmpCode });
+      destEmp = await Employee.findOne({ site: targetSite, employeeId: toEmpCode });
     } else if (toEmployeeName) {
-      destEmp = await Employee.findOne({ name: toEmployeeName });
+      destEmp = await Employee.findOne({ site: targetSite, name: toEmployeeName });
     }
 
     if (destEmp && (destEmp.status === 'Resigned' || destEmp.status === 'Inactive')) {
@@ -274,11 +283,18 @@ export const createTransfer = async (req, res) => {
       });
     }
 
-    // Generate unique TRF-VIT-XXXXXX
-    const count = await Transfer.countDocuments();
-    const transferId = `TRF-VIT-${String(count + 101).padStart(6, '0')}`;
+    // Generate unique TRF-<PREFIX>-XXXXXX
+    const prefix = getSiteDocPrefix(targetSite);
+    const count = await Transfer.countDocuments({ site: targetSite });
+    let seq = count + 101;
+    let transferId = `TRF-${prefix}-${String(seq).padStart(6, '0')}`;
+    while (await Transfer.findOne({ transferId })) {
+      seq++;
+      transferId = `TRF-${prefix}-${String(seq).padStart(6, '0')}`;
+    }
 
     const newTransfer = await Transfer.create({
+      site: targetSite,
       transferId,
       assetId: asset._id,
       assetTag: asset.assetNo || asset.sr,
@@ -340,6 +356,7 @@ export const createTransfer = async (req, res) => {
     });
 
     await Notification.create({
+      site: targetSite,
       title: 'Asset Transfer Requested',
       message: `Transfer ${transferId} initiated for ${asset.make} ${asset.model} to ${targetEmpName}.`,
       type: 'assignment',
@@ -367,7 +384,7 @@ export const approveTransfer = async (req, res) => {
     const { actorName, notes } = req.body;
 
     const transfer = await findTransferByIdOrCode(id);
-    if (!transfer) return res.status(404).json({ success: false, message: 'Transfer record not found' });
+    if (!transfer || !canAccessSiteRecord(transfer, req)) return sendCrossSiteDenied(res, 'Transfer record');
 
     if (transfer.status !== 'Pending') {
       return res.status(400).json({
@@ -425,7 +442,7 @@ export const handoverTransfer = async (req, res) => {
     const { actorName, assetCondition, accessoriesTransferred, accessoryNotes, notes } = req.body;
 
     const transfer = await findTransferByIdOrCode(id);
-    if (!transfer) return res.status(404).json({ success: false, message: 'Transfer record not found' });
+    if (!transfer || !canAccessSiteRecord(transfer, req)) return sendCrossSiteDenied(res, 'Transfer record');
 
     if (transfer.status !== 'Approved' && transfer.status !== 'Handover Pending') {
       return res.status(400).json({
@@ -481,7 +498,7 @@ export const acknowledgeTransfer = async (req, res) => {
     const { actorName, notes, acknowledgementNotes } = req.body;
 
     const transfer = await findTransferByIdOrCode(id);
-    if (!transfer) return res.status(404).json({ success: false, message: 'Transfer record not found' });
+    if (!transfer || !canAccessSiteRecord(transfer, req)) return sendCrossSiteDenied(res, 'Transfer record');
 
     if (transfer.status === 'Completed') {
       return res.status(400).json({ success: false, message: 'This transfer is already completed.' });
@@ -556,7 +573,7 @@ export const acknowledgeTransfer = async (req, res) => {
       empOr.push({ name: { $regex: new RegExp(`^${escapeRegex(toNameClean)}$`, 'i') } });
     }
     if (empOr.length > 0) {
-      destEmp = await Employee.findOne({ $or: empOr });
+      destEmp = await Employee.findOne({ site: asset.site || DEFAULT_SITE, $or: empOr });
     }
 
     const resolvedRecipientEmail =
@@ -666,6 +683,7 @@ export const acknowledgeTransfer = async (req, res) => {
     });
 
     await Notification.create({
+      site: transfer.site || asset.site || DEFAULT_SITE,
       title: 'Asset Transfer Completed',
       message: `Asset ${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) successfully transferred to ${transfer.toEmployeeName}.`,
       type: 'assignment',
@@ -697,7 +715,7 @@ export const cancelTransfer = async (req, res) => {
     const { actorName, cancellationReason, reason } = req.body;
 
     const transfer = await findTransferByIdOrCode(id);
-    if (!transfer) return res.status(404).json({ success: false, message: 'Transfer record not found' });
+    if (!transfer || !canAccessSiteRecord(transfer, req)) return sendCrossSiteDenied(res, 'Transfer record');
 
     if (transfer.status === 'Completed') {
       return res.status(400).json({
@@ -762,13 +780,13 @@ export const cancelTransfer = async (req, res) => {
 export const getAssetTransfers = async (req, res) => {
   try {
     const { id } = req.params;
-    const transfers = await Transfer.find({
+    const transfers = await Transfer.find(applySiteScope({
       $or: [
         { assetId: id },
         { assetTag: id },
         { assetSerial: id },
       ],
-    }).sort({ createdAt: -1 });
+    }, req)).sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, count: transfers.length, data: transfers });
   } catch (err) {
@@ -781,7 +799,7 @@ export const getAssetTransfers = async (req, res) => {
 export const getEmployeeTransfers = async (req, res) => {
   try {
     const { id } = req.params;
-    const transfers = await Transfer.find({
+    const transfers = await Transfer.find(applySiteScope({
       $or: [
         { fromEmployeeId: id },
         { toEmployeeId: id },
@@ -790,7 +808,7 @@ export const getEmployeeTransfers = async (req, res) => {
         { fromEmail: id },
         { toEmail: id },
       ],
-    }).sort({ createdAt: -1 });
+    }, req)).sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, count: transfers.length, data: transfers });
   } catch (err) {

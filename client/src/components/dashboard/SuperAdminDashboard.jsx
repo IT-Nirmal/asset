@@ -15,6 +15,8 @@ import {
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeIST } from '../../utils/date';
+import PlantComparisonPanel from './PlantComparisonPanel';
+import CountUp from '../common/CountUp';
 
 const ROLE_BADGE_MAP = {
   'Super Admin': { bg: 'rgba(139, 92, 246, 0.14)', color: '#8b5cf6', border: 'rgba(139, 92, 246, 0.35)' },
@@ -186,6 +188,9 @@ export default function SuperAdminDashboard({ stats, onNavigate, modeSwitcher })
         </div>
       </div>
 
+      {/* Live Multi-Plant Comparison (Super Admin — All Plants view) */}
+      <PlantComparisonPanel />
+
       {/* Security & System Health KPI Cards */}
       <div className="dash-kpi-grid">
         <button type="button" className="dash-kpi-card" onClick={() => onNavigate('user-management')}>
@@ -195,7 +200,7 @@ export default function SuperAdminDashboard({ stats, onNavigate, modeSwitcher })
                 Total Accounts
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: '0.45rem' }}>
-                <span className="dash-kpi-value">{usersList.length}</span>
+                <span className="dash-kpi-value"><CountUp value={usersList.length} /></span>
                 <span className="badge badge-info">{adminCount + superAdminCount} privileged</span>
               </div>
             </div>

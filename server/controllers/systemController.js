@@ -33,6 +33,19 @@ import {
   verifyAndTestSmtp,
   sendPasswordResetOtpEmail,
 } from '../utils/mailer.js';
+import {
+  COMPANY_SITES,
+  DEFAULT_SITE,
+  applySiteScope,
+  resolveWriteSite,
+  canAccessSiteRecord,
+  sanitizeSiteInUpdatePayload,
+  sendCrossSiteDenied,
+  getSiteDocPrefix,
+  isSuperAdminUser,
+  normalizeSite,
+  getUserSite,
+} from '../utils/siteScope.js';
 
 // ==========================================
 // SYSTEMCONTROLLER
@@ -40,7 +53,7 @@ import {
 
 export const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, rememberMe = false } = req.body;
     const cleanInput = (email || '').trim().toLowerCase();
     const cleanPass = (password || '').trim();
     const clientIp = getClientIp(req);
@@ -119,7 +132,7 @@ export const loginUser = async (req, res) => {
     await user.save();
 
     const canonicalRole = normalizeRole(user.role);
-    const token = generateToken(user);
+    const token = generateToken(user, { rememberMe: Boolean(rememberMe) });
     const effectivePermissions = await resolveUserPermissions(user);
     const hodDepartments = await resolveUserHodDepartments(user);
 
@@ -146,6 +159,8 @@ export const loginUser = async (req, res) => {
         email: user.email,
         role: canonicalRole,
         rawRole: user.role,
+        site: normalizeSite(user.site, DEFAULT_SITE),
+        availableSites: COMPANY_SITES,
         department: user.department || 'IT Infrastructure',
         employeeId: user.employeeId || null,
         loginCount: user.loginCount,
@@ -198,6 +213,8 @@ export const getMe = async (req, res) => {
         email: user.email,
         role: canonicalRole,
         rawRole: user.role,
+        site: normalizeSite(user.site, DEFAULT_SITE),
+        availableSites: COMPANY_SITES,
         department: user.department,
         employeeId: user.employeeId,
         loginCount: user.loginCount || 0,
@@ -271,7 +288,7 @@ export const resetUserPassword = async (req, res) => {
     }
 
     const targetUser = await User.findById(targetUserId);
-    if (!targetUser) return res.status(404).json({ success: false, message: 'Target user not found' });
+    if (!targetUser || !canAccessSiteRecord(targetUser, req)) return sendCrossSiteDenied(res, 'Target user');
 
     const targetCanonicalRole = normalizeRole(targetUser.role);
 
@@ -649,18 +666,18 @@ export const getUserActivityStats = async (req, res) => {
     }
 
     const targetUser = await User.findById(targetUserId).select('-password');
-    if (!targetUser) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!targetUser || !canAccessSiteRecord(targetUser, req)) return sendCrossSiteDenied(res, 'User');
 
     const usernamePatterns = [targetUser.name, targetUser.username, targetUser.email]
       .filter(Boolean)
       .map((v) => `^${escapeRegex(v)}$`);
     const usernameRegex = usernamePatterns.length > 0 ? new RegExp(usernamePatterns.join('|'), 'i') : null;
-    const userQuery = {
+    const userQuery = applySiteScope({
       $or: [
         { userId: String(targetUser._id) },
         ...(usernameRegex ? [{ username: usernameRegex }, { user: usernameRegex }] : []),
       ],
-    };
+    }, req);
 
     const [
       totalOperations,
@@ -709,14 +726,16 @@ export const getUserActivityStats = async (req, res) => {
 
 export const getUsers = async (req, res) => {
   try {
-    const callerRole = normalizeRole(req.user?.role || 'Super Admin');
-    let query = {};
-
-    // Admin can see all users but is restricted when modifying them
+    const query = applySiteScope({}, req);
+    // Non-Super Admins only see users belonging to their own plant and never see global Super Admins
+    if (!isSuperAdminUser(req.user)) {
+      query.role = { $ne: 'Super Admin' };
+    }
     const users = await User.find(query).select('-password').sort({ name: 1 });
     const sanitized = users.map((u) => {
       const obj = u.toObject();
       obj.canonicalRole = normalizeRole(obj.role);
+      obj.site = normalizeSite(obj.site, DEFAULT_SITE);
       return obj;
     });
     res.status(200).json({ success: true, data: sanitized });
@@ -728,9 +747,13 @@ export const getUsers = async (req, res) => {
 export const getUserById = async (req, res) => {
   try {
     const user = await User.findById(req.params.id).select('-password');
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!user || !canAccessSiteRecord(user, req)) return sendCrossSiteDenied(res, 'User');
+    if (!isSuperAdminUser(req.user) && normalizeRole(user.role) === 'Super Admin') {
+      return sendCrossSiteDenied(res, 'User');
+    }
     const obj = user.toObject();
     obj.canonicalRole = normalizeRole(obj.role);
+    obj.site = normalizeSite(obj.site, DEFAULT_SITE);
     res.status(200).json({ success: true, data: obj });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -739,9 +762,10 @@ export const getUserById = async (req, res) => {
 
 export const createUser = async (req, res) => {
   try {
-    const { name, email, password, role, department, employeeId } = req.body;
+    const { name, email, password, role, department, employeeId, site } = req.body;
     const callerRole = normalizeRole(req.user?.role || 'Super Admin');
     const targetRole = normalizeRole(role || 'User');
+    const targetSite = resolveWriteSite(req, site);
 
     if (!name || !email || !password) {
       return res.status(400).json({ success: false, message: 'Name, email, and password are required' });
@@ -791,6 +815,7 @@ export const createUser = async (req, res) => {
       email: email.toLowerCase().trim(),
       password, // Pre-save hook hashes with bcrypt
       role: targetRole,
+      site: targetSite,
       department: department || 'IT',
       employeeId: employeeId || null,
       active: true,
@@ -799,6 +824,7 @@ export const createUser = async (req, res) => {
 
     await recordAuditLog({
       req,
+      site: targetSite,
       action: 'CREATE',
       module: 'User Management',
       recordId: user._id,
@@ -808,11 +834,12 @@ export const createUser = async (req, res) => {
         username: user.username,
         email: user.email,
         role: user.role,
+        site: user.site,
         department: user.department,
         active: user.active,
       },
-      details: `Created new user account "${user.name}" with role "${user.role}"`,
-      description: `New user account created: "${user.name}" (${user.role}) by ${req.user?.name}`,
+      details: `Created new user account "${user.name}" with role "${user.role}" (${user.site})`,
+      description: `New user account created: "${user.name}" (${user.role}, ${user.site}) by ${req.user?.name}`,
     });
 
     const userPayload = {
@@ -822,6 +849,7 @@ export const createUser = async (req, res) => {
       username: user.username,
       email: user.email,
       role: user.role,
+      site: user.site,
       department: user.department,
       active: user.active,
     };
@@ -840,11 +868,11 @@ export const createUser = async (req, res) => {
 export const updateUser = async (req, res) => {
   try {
     const targetUser = await User.findById(req.params.id);
-    if (!targetUser) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!targetUser || !canAccessSiteRecord(targetUser, req)) return sendCrossSiteDenied(res, 'User');
 
     const callerRole = normalizeRole(req.user?.role || 'Super Admin');
     const callerId = String(req.user?.id || req.user?._id || '');
-    const updateData = { ...req.body };
+    const updateData = sanitizeSiteInUpdatePayload({ ...req.body }, req);
 
     if (updateData.email) updateData.email = updateData.email.toLowerCase().trim();
     if (updateData.role) updateData.role = normalizeRole(updateData.role);
@@ -1064,7 +1092,7 @@ export const getAuditLogs = async (req, res) => {
       export: exportFormat,
     } = req.query;
 
-    const query = {};
+    const query = applySiteScope({}, req);
 
     // Normal Users can only view their own activity history
     if (callerRole === 'User') {
@@ -1272,7 +1300,7 @@ export const clearAuditLogs = async (req, res) => {
 
 export const getNotifications = async (req, res) => {
   try {
-    const query = await buildNotificationAudienceQuery(req.user);
+    const query = applySiteScope(await buildNotificationAudienceQuery(req.user), req);
     const notifications = await Notification.find(query).sort({ createdAt: -1 }).limit(50);
     res.status(200).json({ success: true, data: notifications });
   } catch (err) {
@@ -1282,7 +1310,8 @@ export const getNotifications = async (req, res) => {
 
 export const createNotification = async (req, res) => {
   try {
-    const notif = await Notification.create(req.body);
+    const site = resolveWriteSite(req, req.body?.site);
+    const notif = await Notification.create({ ...req.body, site });
     res.status(201).json({ success: true, data: notif });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -1292,8 +1321,8 @@ export const createNotification = async (req, res) => {
 export const markNotificationRead = async (req, res) => {
   try {
     const notif = await Notification.findById(req.params.id);
-    if (!notif) {
-      return res.status(404).json({ success: false, message: 'Notification not found' });
+    if (!notif || !canAccessSiteRecord(notif, req)) {
+      return sendCrossSiteDenied(res, 'Notification');
     }
     const allowed = await canUserAccessNotification(notif, req.user);
     if (!allowed) {
@@ -1308,7 +1337,7 @@ export const markNotificationRead = async (req, res) => {
 
 export const markAllNotificationsRead = async (req, res) => {
   try {
-    const audienceQuery = await buildNotificationAudienceQuery(req.user);
+    const audienceQuery = applySiteScope(await buildNotificationAudienceQuery(req.user), req);
     const updateQuery = Object.keys(audienceQuery).length > 0
       ? { $and: [{ read: false }, audienceQuery] }
       : { read: false };
@@ -1321,6 +1350,8 @@ export const markAllNotificationsRead = async (req, res) => {
 
 export const deleteNotification = async (req, res) => {
   try {
+    const existing = await Notification.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Notification');
     await Notification.findByIdAndDelete(req.params.id);
     res.status(200).json({ success: true, message: 'Notification deleted' });
   } catch (err) {
@@ -1330,7 +1361,7 @@ export const deleteNotification = async (req, res) => {
 
 export const clearNotifications = async (req, res) => {
   try {
-    await Notification.deleteMany({});
+    await Notification.deleteMany(applySiteScope({}, req));
     res.status(200).json({ success: true, message: 'All notifications cleared' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -1378,7 +1409,9 @@ export const getMasterSettings = async (req, res) => {
         ],
       });
     }
-    res.status(200).json({ success: true, data: setting });
+    const payload = setting.toObject ? setting.toObject() : { ...setting };
+    payload.sites = COMPANY_SITES;
+    res.status(200).json({ success: true, data: payload });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1489,7 +1522,7 @@ export const feedUserData = async (req, res) => {
 
 export const getPurchaseOrders = async (req, res) => {
   try {
-    const orders = await PurchaseOrder.find().sort({ orderDate: -1 });
+    const orders = await PurchaseOrder.find(applySiteScope({}, req)).sort({ orderDate: -1 });
     res.status(200).json({ success: true, data: orders });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1499,7 +1532,7 @@ export const getPurchaseOrders = async (req, res) => {
 export const getPurchaseOrderById = async (req, res) => {
   try {
     const order = await PurchaseOrder.findById(req.params.id);
-    if (!order) return res.status(404).json({ success: false, message: 'Purchase order not found' });
+    if (!order || !canAccessSiteRecord(order, req)) return sendCrossSiteDenied(res, 'Purchase order');
     res.status(200).json({ success: true, data: order });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1508,13 +1541,20 @@ export const getPurchaseOrderById = async (req, res) => {
 
 export const createPurchaseOrder = async (req, res) => {
   try {
+    const site = resolveWriteSite(req, req.body?.site);
     let { poNumber } = req.body;
     if (!poNumber) {
       const year = new Date().getFullYear();
-      const count = await PurchaseOrder.countDocuments();
-      poNumber = `PO-VIT-${year}-${String(count + 1).padStart(4, '0')}`;
+      const prefix = getSiteDocPrefix(site);
+      const count = await PurchaseOrder.countDocuments({ site });
+      let seq = count + 1;
+      poNumber = `PO-${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+      while (await PurchaseOrder.findOne({ poNumber })) {
+        seq++;
+        poNumber = `PO-${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+      }
     }
-    const order = await PurchaseOrder.create({ ...req.body, poNumber });
+    const order = await PurchaseOrder.create({ ...req.body, site, poNumber });
 
     await recordAuditLog({
       req,
@@ -1536,7 +1576,8 @@ export const createPurchaseOrder = async (req, res) => {
 export const updatePurchaseOrder = async (req, res) => {
   try {
     const oldOrder = await PurchaseOrder.findById(req.params.id);
-    const order = await PurchaseOrder.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!oldOrder || !canAccessSiteRecord(oldOrder, req)) return sendCrossSiteDenied(res, 'Purchase order');
+    const order = await PurchaseOrder.findByIdAndUpdate(req.params.id, sanitizeSiteInUpdatePayload(req.body, req), { new: true });
     if (!order) return res.status(404).json({ success: false, message: 'Purchase order not found' });
 
     const diff = calculateDiff(oldOrder ? oldOrder.toObject() : {}, order.toObject());
@@ -1560,6 +1601,8 @@ export const updatePurchaseOrder = async (req, res) => {
 
 export const deletePurchaseOrder = async (req, res) => {
   try {
+    const existing = await PurchaseOrder.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Purchase order');
     const order = await PurchaseOrder.findByIdAndDelete(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Purchase order not found' });
 
@@ -1581,7 +1624,7 @@ export const deletePurchaseOrder = async (req, res) => {
 
 export const getInvoices = async (req, res) => {
   try {
-    const invs = await Invoice.find().sort({ createdAt: -1 });
+    const invs = await Invoice.find(applySiteScope({}, req)).sort({ createdAt: -1 });
     res.status(200).json({ success: true, data: invs });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1591,7 +1634,7 @@ export const getInvoices = async (req, res) => {
 export const getInvoiceById = async (req, res) => {
   try {
     const inv = await Invoice.findById(req.params.id);
-    if (!inv) return res.status(404).json({ success: false, message: 'Invoice not found' });
+    if (!inv || !canAccessSiteRecord(inv, req)) return sendCrossSiteDenied(res, 'Invoice');
     res.status(200).json({ success: true, data: inv });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1600,7 +1643,8 @@ export const getInvoiceById = async (req, res) => {
 
 export const createInvoice = async (req, res) => {
   try {
-    const inv = await Invoice.create(req.body);
+    const site = resolveWriteSite(req, req.body?.site);
+    const inv = await Invoice.create({ ...req.body, site });
 
     await recordAuditLog({
       req,
@@ -1621,7 +1665,8 @@ export const createInvoice = async (req, res) => {
 export const updateInvoice = async (req, res) => {
   try {
     const oldInv = await Invoice.findById(req.params.id);
-    const inv = await Invoice.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!oldInv || !canAccessSiteRecord(oldInv, req)) return sendCrossSiteDenied(res, 'Invoice');
+    const inv = await Invoice.findByIdAndUpdate(req.params.id, sanitizeSiteInUpdatePayload(req.body, req), { new: true });
     if (!inv) return res.status(404).json({ success: false, message: 'Invoice not found' });
 
     const diff = calculateDiff(oldInv ? oldInv.toObject() : {}, inv.toObject());
@@ -1645,6 +1690,8 @@ export const updateInvoice = async (req, res) => {
 
 export const deleteInvoice = async (req, res) => {
   try {
+    const existing = await Invoice.findById(req.params.id);
+    if (!existing || !canAccessSiteRecord(existing, req)) return sendCrossSiteDenied(res, 'Invoice');
     const inv = await Invoice.findByIdAndDelete(req.params.id);
     if (!inv) return res.status(404).json({ success: false, message: 'Invoice not found' });
 

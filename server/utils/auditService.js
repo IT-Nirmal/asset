@@ -105,6 +105,7 @@ export const recordAuditLog = async ({
   userOverride = null,
   session = null,
   correlationId = null,
+  site = null,
 }) => {
   try {
     // 1. Resolve Actor identity from trusted server-side authenticated context
@@ -112,18 +113,29 @@ export const recordAuditLog = async ({
     let username = 'System';
     let userFullName = 'System';
     let userRole = 'Admin';
+    let actorSite = site || null;
 
     if (userOverride) {
       userId = userOverride.id || userOverride._id || null;
       username = userOverride.username || userOverride.email?.split('@')[0] || userOverride.name || 'System';
       userFullName = userOverride.name || userOverride.fullName || username;
       userRole = userOverride.role || 'Admin';
+      actorSite = actorSite || userOverride.site || null;
     } else if (req && req.user) {
       userId = req.user.id || req.user._id || null;
       username = req.user.username || req.user.email?.split('@')[0] || req.user.name || 'Authenticated User';
       userFullName = req.user.name || req.user.fullName || username;
       userRole = req.user.role || 'Admin';
+      if (userRole === 'Super Admin') {
+        const hdr = req.headers?.['x-active-plant'];
+        if (hdr && String(hdr).toUpperCase() !== 'ALL') {
+          actorSite = actorSite || hdr;
+        }
+      } else {
+        actorSite = actorSite || req.user.site || null;
+      }
     }
+    const finalSite = String(actorSite || 'Baisgodam').trim() || 'Baisgodam';
 
     // 2. Resolve client IP address (strictly server-side)
     const ipAddress = getClientIp(req);
@@ -170,6 +182,7 @@ export const recordAuditLog = async ({
 
     // 9. Construct log document
     const logDoc = {
+      site: finalSite,
       auditId: `AUD-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
       userId: userId ? String(userId) : undefined,
       username: username,

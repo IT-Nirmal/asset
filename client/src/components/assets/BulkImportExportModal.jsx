@@ -89,65 +89,89 @@ export default function BulkImportExportModal({
     else if (e.type === 'dragleave') setDragActive(false);
   };
 
-  // Smart Sheet Data Extractor (detects header row position if title banner exists)
+  // Accurate cell formatter: preserves ISO dates (no MM/DD vs DD/MM swap) & exact large numbers (no scientific notation)
+  const formatCellValue = (cell) => {
+    if (!cell || cell.v === undefined || cell.v === null) return '';
+    // Excel Date object (when read with cellDates: true)
+    if (cell.t === 'd' && cell.v instanceof Date && !isNaN(cell.v.getTime())) {
+      const y = cell.v.getFullYear();
+      const m = String(cell.v.getMonth() + 1).padStart(2, '0');
+      const d = String(cell.v.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    // Numeric cell: prevent scientific notation on large IDs / serials / phone numbers
+    if (cell.t === 'n') {
+      if (Number.isInteger(cell.v) && Math.abs(cell.v) >= 1e6) {
+        return cell.v.toFixed(0);
+      }
+      if (cell.w !== undefined && cell.w !== null && !/e[+-]\d+/i.test(String(cell.w))) {
+        return String(cell.w).trim();
+      }
+      return String(cell.v).trim();
+    }
+    if (cell.w !== undefined && cell.w !== null) {
+      return String(cell.w).trim();
+    }
+    return String(cell.v).trim();
+  };
+
+  // Smart Sheet Data Extractor (accurate dates, no scientific notation, banner/footer/duplicate-header filtering)
   const parseSheetData = (workbook, sheetName) => {
     if (!workbook || !sheetName) return [];
     const worksheet = workbook.Sheets[sheetName];
-    if (!worksheet) return [];
+    if (!worksheet || !worksheet['!ref']) return [];
 
-    // Use raw: false so Excel dates and formatted numbers preserve their display strings
-    const rawAoa = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: false });
-    if (!Array.isArray(rawAoa) || rawAoa.length === 0) return [];
+    const range = XLSX.utils.decode_range(worksheet['!ref']);
+    const totalRows = range.e.r - range.s.r + 1;
+    const totalCols = range.e.c - range.s.c + 1;
+    if (totalRows <= 0 || totalCols <= 0) return [];
+
+    const rawAoa = [];
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      const rowArr = [];
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        rowArr.push(formatCellValue(worksheet[addr]));
+      }
+      rawAoa.push(rowArr);
+    }
 
     let headerRowIdx = -1;
-    let bestMatchCount = 0;
+    let bestScore = 0;
     const headerKeywords = [
-      'asset',
-      'assest',
-      'serial',
-      'make',
-      'model',
-      'plant',
-      'name',
-      'dept',
-      'department',
-      'type',
-      'sn',
-      's/n',
-      'sr',
-      'tag',
-      'brand',
-      'custodian',
-      'status',
-      'employee',
-      'emp',
-      'mail',
-      'email',
-      'designation',
-      'phone',
-      'sap',
+      'asset', 'assest', 'serial', 'make', 'model', 'plant', 'name',
+      'dept', 'department', 'type', 'sn', 's/n', 'sr', 'tag', 'brand',
+      'custodian', 'status', 'employee', 'emp', 'mail', 'email', 'designation',
+      'phone', 'mobile', 'sap', 'hostname', 'ip', 'processor', 'ram', 'hdd', 'vendor',
     ];
 
-    for (let r = 0; r < Math.min(rawAoa.length, 15); r++) {
+    for (let r = 0; r < Math.min(rawAoa.length, 25); r++) {
       const row = rawAoa[r];
       if (!Array.isArray(row)) continue;
-      const matchCount = row.filter((c) => {
-        if (!c) return false;
-        const s = String(c).toLowerCase().replace(/[^a-z0-9]/g, '');
-        return s.length > 0 && headerKeywords.some((kw) => s.includes(kw));
-      }).length;
+      const nonEmpty = row.filter((c) => c && String(c).trim().length > 0);
+      if (nonEmpty.length < 2) continue;
 
-      if (matchCount >= 2 && matchCount > bestMatchCount) {
-        bestMatchCount = matchCount;
+      const matchedKeywords = new Set();
+      let shortLabelCount = 0;
+      for (const c of nonEmpty) {
+        const rawStr = String(c).trim();
+        if (rawStr.length <= 40 && isNaN(rawStr)) shortLabelCount++;
+        const s = rawStr.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!s) continue;
+        for (const kw of headerKeywords) {
+          if (s.includes(kw)) matchedKeywords.add(kw);
+        }
+      }
+      // Score distinct keyword hits + bonus for looking like short column labels
+      const score = matchedKeywords.size * 3 + (shortLabelCount >= nonEmpty.length * 0.6 ? 2 : 0);
+      if (matchedKeywords.size >= 2 && score > bestScore) {
+        bestScore = score;
         headerRowIdx = r;
       }
     }
 
     if (headerRowIdx === -1) {
-      const standard = XLSX.utils.sheet_to_json(worksheet, { defval: '', raw: false });
-      return standard.filter(
-        (r) => r && Object.values(r).some((v) => v !== '' && v !== null && v !== undefined && String(v).trim() !== '')
-      );
+      headerRowIdx = 0;
     }
 
     const headerCounts = {};
@@ -160,6 +184,14 @@ export default function BulkImportExportModal({
       if (norm === 'username') return 'User Name (Login)';
       return `${raw}_${headerCounts[norm] - 1}`;
     });
+
+    const normalizedHeaderSet = new Set(headers.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+    const isFooterSummaryRow = (nonEmptyCells) => {
+      if (nonEmptyCells.length === 0) return true;
+      const firstText = String(nonEmptyCells[0] || '').trim().toLowerCase();
+      return /^(grand\s+total|sub\s*total|total\b|total\s*:|summary\b|count\b|prepared\s+by|approved\s+by)/.test(firstText) && nonEmptyCells.length <= 3;
+    };
+
     const dataRows = [];
 
     for (let r = headerRowIdx + 1; r < rawAoa.length; r++) {
@@ -167,8 +199,15 @@ export default function BulkImportExportModal({
       if (!Array.isArray(row)) continue;
       const nonEmptyCells = row.filter((c) => c !== '' && c !== null && c !== undefined && String(c).trim() !== '');
       if (nonEmptyCells.length === 0) continue;
+      if (isFooterSummaryRow(nonEmptyCells)) continue;
 
-      const obj = {};
+      // Skip repeated header rows embedded mid-sheet (e.g. copy-pasted multi-page Excel exports)
+      const headerMatches = nonEmptyCells.filter((c) =>
+        normalizedHeaderSet.has(String(c).toLowerCase().replace(/[^a-z0-9]/g, ''))
+      ).length;
+      if (nonEmptyCells.length >= 4 && headerMatches >= nonEmptyCells.length * 0.7) continue;
+
+      const obj = { __excelRow: range.s.r + r + 1 };
       headers.forEach((h, colIdx) => {
         if (h) {
           obj[h] = row[colIdx] !== undefined && row[colIdx] !== null ? String(row[colIdx]).trim() : '';
@@ -221,7 +260,7 @@ export default function BulkImportExportModal({
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true, cellNF: true });
         workbookRef.current = workbook;
 
         const sheets = workbook.SheetNames || [];
@@ -338,11 +377,19 @@ export default function BulkImportExportModal({
     });
   };
 
-  // Flexible cell value lookup helper
+  // Conflict-safe cell value lookup helper (exact match first; ignores internal __ meta keys & ambiguous columns)
   const getRowCell = (row, ...patterns) => {
     if (!row || typeof row !== 'object') return '';
-    const keys = Object.keys(row);
-    // 1. Exact normalized match first (e.g. 'username' === 'username', 'user' === 'user')
+    const keys = Object.keys(row).filter((k) => !k.startsWith('__'));
+    const isExcludedForPattern = (normKey, pattern) => {
+      if (pattern === 'username' || pattern === 'user') return normKey.includes('login') || normKey.includes('status');
+      if (pattern === 'mail' || pattern === 'email') return normKey.includes('software') || normKey.includes('client');
+      if (pattern === 'type') return normKey.includes('windows') || normKey.includes('os') || normKey.includes('license');
+      if (pattern === 'sr' || pattern === 'serial' || pattern === 'serialno') return normKey.includes('lcd') || normKey.includes('monitor');
+      if (pattern === 'status') return normKey.includes('userstatus') && patterns.includes('assetstatus');
+      return false;
+    };
+    // 1. Exact normalized match first
     for (const p of patterns) {
       const match = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === p);
       if (match && row[match] !== undefined && row[match] !== null) {
@@ -350,10 +397,14 @@ export default function BulkImportExportModal({
         if (val) return val;
       }
     }
-    // 2. Substring match fallback (excluding ambiguous single-word pattern 'user')
+    // 2. Conflict-safe substring fallback (skip overly ambiguous single-word tokens)
+    const exactOnly = new Set(['user', 'sr', 'no', 'name', 'id', 'mail', 'type']);
     for (const p of patterns) {
-      if (p === 'user') continue;
-      const match = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '').includes(p));
+      if (exactOnly.has(p)) continue;
+      const match = keys.find((k) => {
+        const normK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return !isExcludedForPattern(normK, p) && normK.includes(p);
+      });
       if (match && row[match] !== undefined && row[match] !== null) {
         const val = String(row[match]).trim();
         if (val) return val;
@@ -401,91 +452,113 @@ export default function BulkImportExportModal({
     }
   };
 
-  // Column Mapping Detection Analysis
+  // Column Mapping Detection Analysis (exact-match priority, prevents Mail Software/User Name (Login)/Windows Type false hits)
   const columnAnalysis = useMemo(() => {
     if (parsedRows.length === 0) return { matched: [], missing: [], ratio: '0/0' };
     const sample = parsedRows[0] || {};
-    const keys = Object.keys(sample);
+    const keys = Object.keys(sample).filter((k) => !k.startsWith('__'));
 
-    if (mode === 'assets') {
-      const expected = [
-        { key: 'Plant', label: 'Plant Location', patterns: ['plant', 'location', 'site'] },
-        { key: 'Asset Tag', label: 'Asset Number', patterns: ['assetno', 'assestno', 'tag', 'barcode'] },
-        { key: 'Device Type', label: 'System Type', patterns: ['systemtype', 'devicetype', 'category', 'type'] },
-        { key: 'Brand', label: 'System Brand', patterns: ['systembrand', 'brand', 'make', 'manufacturer'] },
-        { key: 'Model', label: 'Model No', patterns: ['modelno', 'model'] },
-        { key: 'Serial Number', label: 'Serial No', patterns: ['serialnumber', 'serialno', 'srno', 'sr'] },
-        { key: 'Custodian', label: 'User Name', patterns: ['username', 'custodian', 'employeename', 'assignedto'] },
-        { key: 'Department', label: 'Department', patterns: ['department', 'dept', 'division'] },
-        { key: 'Status', label: 'User Status', patterns: ['userstatus', 'status'] },
-      ];
+    const findBestColumn = (patterns, exclude = []) => {
+      const normKeys = keys.map((k) => ({ raw: k, norm: k.toLowerCase().replace(/[^a-z0-9]/g, '') }));
+      for (const p of patterns) {
+        const exact = normKeys.find((nk) => nk.norm === p);
+        if (exact) return exact.raw;
+      }
+      for (const p of patterns) {
+        if (['sr', 'name', 'type', 'mail', 'user'].includes(p)) continue;
+        const partial = normKeys.find(
+          (nk) => nk.norm.includes(p) && !exclude.some((ex) => nk.norm.includes(ex))
+        );
+        if (partial) return partial.raw;
+      }
+      return null;
+    };
 
-      const matched = [];
-      const missing = [];
+    const expected =
+      mode === 'assets'
+        ? [
+            { key: 'Plant', label: 'Plant Location', patterns: ['plant', 'plantlocation', 'location', 'site', 'branch'] },
+            { key: 'Asset Tag', label: 'Asset Number', patterns: ['assetno', 'assestno', 'assettag', 'assetcode', 'ittag', 'barcode'] },
+            { key: 'Device Type', label: 'System Type', patterns: ['systemtype', 'devicetype', 'assettype', 'equipmenttype', 'type'], exclude: ['windows', 'os', 'license', 'user'] },
+            { key: 'Brand', label: 'System Brand', patterns: ['systembrand', 'brand', 'make', 'manufacturer', 'oem'] },
+            { key: 'Model', label: 'Model No', patterns: ['modelno', 'modelnumber', 'systemmodel', 'model'] },
+            { key: 'Serial Number', label: 'Serial No', patterns: ['serialnumber', 'serialno', 'srno', 'sr', 'servicetag', 'imei'], exclude: ['lcd', 'monitor'] },
+            { key: 'Custodian', label: 'User Name', patterns: ['custodian', 'employeename', 'assignedto', 'assigneduser', 'staffname', 'username'], exclude: ['login', 'status'] },
+            { key: 'Department', label: 'Department', patterns: ['department', 'dept', 'division'] },
+            { key: 'Status', label: 'Asset / User Status', patterns: ['assetstatus', 'status', 'devicestatus', 'hardwarestatus', 'userstatus'] },
+          ]
+        : [
+            { key: 'Full Name', label: 'Employee Name', patterns: ['fullname', 'employeename', 'staffname', 'empname', 'name'] },
+            { key: 'Employee ID', label: 'Employee ID', patterns: ['employeeid', 'empid', 'empcode', 'employeecode', 'staffid', 'badge'] },
+            { key: 'Email Address', label: 'Corporate Email', patterns: ['emailaddress', 'corporateemail', 'officialemail', 'emailid', 'email', 'mailids', 'mailid'], exclude: ['software', 'client'] },
+            { key: 'Department', label: 'Department', patterns: ['department', 'dept', 'division'] },
+            { key: 'Plant Location', label: 'Plant Location', patterns: ['plantlocation', 'plant', 'location', 'site', 'branch'] },
+            { key: 'SAP ID', label: 'SAP User ID', patterns: ['sapid', 'sapuserid', 'sapcode', 'sap'] },
+            { key: 'Designation', label: 'Designation', patterns: ['designation', 'desig', 'jobtitle', 'title', 'position'] },
+            { key: 'Phone', label: 'Contact Phone', patterns: ['phone', 'phonenumber', 'mobile', 'mobileno', 'officialnumber', 'contact'] },
+            { key: 'Status', label: 'Status', patterns: ['status', 'empstatus', 'state'] },
+          ];
 
-      expected.forEach((item) => {
-        const found = keys.find((k) => {
-          const cleanK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-          return item.patterns.some((p) => cleanK.includes(p));
-        });
-        if (found) matched.push({ ...item, foundColumn: found });
-        else missing.push(item);
-      });
+    const matched = [];
+    const missing = [];
 
-      return { matched, missing, ratio: `${matched.length}/${expected.length}` };
-    } else {
-      const expected = [
-        { key: 'Full Name', label: 'Employee Name', patterns: ['fullname', 'name', 'employeename'] },
-        { key: 'Employee ID', label: 'Employee ID', patterns: ['employeeid', 'empid', 'empcode', 'badge'] },
-        { key: 'Email Address', label: 'Corporate Email', patterns: ['emailaddress', 'email', 'mail'] },
-        { key: 'Department', label: 'Department', patterns: ['department', 'dept', 'division'] },
-        { key: 'Plant Location', label: 'Plant Location', patterns: ['plantlocation', 'plant', 'location', 'site'] },
-        { key: 'SAP ID', label: 'SAP User ID', patterns: ['sapid', 'sap'] },
-        { key: 'Designation', label: 'Designation', patterns: ['designation', 'desig', 'jobtitle', 'title'] },
-        { key: 'Phone', label: 'Contact Phone', patterns: ['phone', 'mobile', 'contact'] },
-        { key: 'Status', label: 'Status', patterns: ['status', 'state'] },
-      ];
+    expected.forEach((item) => {
+      const found = findBestColumn(item.patterns, item.exclude || []);
+      if (found) matched.push({ ...item, foundColumn: found });
+      else missing.push(item);
+    });
 
-      const matched = [];
-      const missing = [];
-
-      expected.forEach((item) => {
-        const found = keys.find((k) => {
-          const cleanK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-          return item.patterns.some((p) => cleanK.includes(p));
-        });
-        if (found) matched.push({ ...item, foundColumn: found });
-        else missing.push(item);
-      });
-
-      return { matched, missing, ratio: `${matched.length}/${expected.length}` };
-    }
+    return { matched, missing, ratio: `${matched.length}/${expected.length}` };
   }, [parsedRows, mode]);
 
-  // Pre-flight health statistics
+  // Pre-flight health statistics (real validation: duplicates, missing names, N/A serials, invalid emails)
   const preflightStats = useMemo(() => {
-    if (parsedRows.length === 0) return { total: 0, ready: 0, notices: 0, unassigned: 0 };
+    if (parsedRows.length === 0) return { total: 0, ready: 0, notices: 0, unassigned: 0, duplicates: 0, issues: 0 };
     const total = parsedRows.length;
     let notices = 0;
     let unassigned = 0;
+    let duplicates = 0;
+    let issues = 0;
+    const seenSerials = new Set();
+    const seenTags = new Set();
+    const seenEmpIds = new Set();
+    const isDummy = (v) => !v || ['n/a', 'na', 'none', '-', '--', 'null', 'nil'].includes(v.toLowerCase());
 
-    parsedRows.forEach((r, idx) => {
+    parsedRows.forEach((r) => {
       if (mode === 'assets') {
-        const custodian = getRowCell(r, 'custodian', 'employeename', 'assignedto', 'staffname', 'username', 'user');
-        if (!custodian || custodian.toLowerCase() === 'unassigned' || custodian.toLowerCase() === 'n/a') {
+        const custodian = getRowCell(r, 'custodian', 'employeename', 'assignedto', 'assigneduser', 'staffname', 'username', 'user');
+        if (!custodian || isDummy(custodian) || custodian.toLowerCase() === 'unassigned') {
           unassigned++;
         }
-        const sr = getRowCell(r, 'serialnumber', 'serialno', 'srno', 'sr', 'serial');
-        if (!sr || ['n/a', 'na', 'none', '-', ''].includes(sr.toLowerCase())) {
+        const sr = getRowCell(r, 'serialnumber', 'serialno', 'srno', 'servicetag', 'imei', 'sr', 'serial');
+        if (isDummy(sr)) {
           notices++;
+        } else {
+          const normSr = sr.toLowerCase();
+          if (seenSerials.has(normSr)) duplicates++;
+          else seenSerials.add(normSr);
+        }
+        const tag = getRowCell(r, 'assetno', 'assestno', 'assettag', 'assetcode', 'ittag', 'barcode');
+        if (!isDummy(tag)) {
+          const normTag = tag.toLowerCase();
+          if (seenTags.has(normTag)) duplicates++;
+          else seenTags.add(normTag);
         }
       } else {
-        const id = getRowCell(r, 'employeeid', 'empid', 'empcode', 'badge');
-        if (!id || ['n/a', 'na', 'none', '-', ''].includes(id.toLowerCase())) {
+        const name = getRowCell(r, 'fullname', 'employeename', 'staffname', 'empname', 'name');
+        if (isDummy(name)) issues++;
+        const id = getRowCell(r, 'employeeid', 'empid', 'empcode', 'employeecode', 'staffid', 'badge');
+        if (isDummy(id)) {
           notices++;
+        } else {
+          const normId = id.toLowerCase();
+          if (seenEmpIds.has(normId)) duplicates++;
+          else seenEmpIds.add(normId);
         }
-        const status = getRowCell(r, 'status', 'state');
-        if (status && status.toLowerCase().includes('left')) {
+        const email = getRowCell(r, 'emailaddress', 'corporateemail', 'officialemail', 'emailid', 'email', 'mailids', 'mailid');
+        if (!isDummy(email) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) issues++;
+        const status = getRowCell(r, 'status', 'empstatus', 'state');
+        if (status && (status.toLowerCase().includes('left') || status.toLowerCase().includes('exit'))) {
           notices++;
         }
       }
@@ -493,9 +566,11 @@ export default function BulkImportExportModal({
 
     return {
       total,
-      ready: total,
-      notices,
+      ready: Math.max(0, total - issues),
+      notices: notices + duplicates + issues,
       unassigned,
+      duplicates,
+      issues,
     };
   }, [parsedRows, mode]);
 
@@ -593,15 +668,16 @@ export default function BulkImportExportModal({
       } else {
         // Employees Mode: normalize flexible Excel column headers before submitting
         const normalizedEmployees = parsedRows.map((r) => ({
+          __excelRow: r.__excelRow,
           employeeId: getRowCell(r, 'employeeid', 'empid', 'empcode', 'employeecode', 'badge', 'staffid'),
           sapId: getRowCell(r, 'sapid', 'sapuserid', 'sapcode', 'sap'),
           name: getRowCell(r, 'fullname', 'employeename', 'staffname', 'empname', 'name'),
-          email: getRowCell(r, 'emailaddress', 'corporateemail', 'email', 'mailid', 'mailids', 'mail'),
+          email: getRowCell(r, 'emailaddress', 'corporateemail', 'officialemail', 'emailid', 'email', 'mailids', 'mailid', 'mail'),
           department: getRowCell(r, 'department', 'dept', 'division', 'unit'),
           location: getRowCell(r, 'plantlocation', 'plant', 'location', 'site', 'facility', 'branch'),
           designation: getRowCell(r, 'designation', 'desig', 'jobtitle', 'role', 'position', 'title'),
           phone: getRowCell(r, 'phone', 'phonenumber', 'mobile', 'mobileno', 'mobno', 'contact', 'contactno', 'officialnumber'),
-          status: getRowCell(r, 'status', 'state', 'empstatus') || 'Active',
+          status: getRowCell(r, 'status', 'state', 'empstatus') || '',
         }));
 
         const res = await api.createEmployeesBulk(normalizedEmployees, {
@@ -613,6 +689,7 @@ export default function BulkImportExportModal({
         const updatedCount = summaryData.updated?.length || 0;
         const skippedCount = summaryData.skipped?.length || 0;
         const errorCount = summaryData.errors?.length || 0;
+        const warningList = summaryData.warnings || [];
 
         setImportSummary({
           total: parsedRows.length,
@@ -621,6 +698,8 @@ export default function BulkImportExportModal({
           skipped: skippedCount,
           errors: errorCount,
           errorDetails: summaryData.errors?.map((e) => `Row ${e.row}: ${e.message}`) || [],
+          warningCount: warningList.length,
+          warnings: warningList,
         });
 
         if (errorCount > 0 && createdCount === 0 && updatedCount === 0) {
@@ -1278,11 +1357,24 @@ export default function BulkImportExportModal({
               {importSummary.errorDetails && importSummary.errorDetails.length > 0 && (
                 <div style={{ marginTop: '0.25rem', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--status-lost-border)', padding: '0.75rem', borderRadius: '6px', maxHeight: '150px', overflowY: 'auto' }}>
                   <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--status-lost-text)', marginBottom: '0.35rem' }}>
-                    Specific Row Errors:
+                    Specific Row Errors ({importSummary.errorDetails.length}):
                   </div>
                   {importSummary.errorDetails.map((errStr, idx) => (
                     <div key={idx} style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', padding: '0.15rem 0' }}>
                       • {errStr}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {importSummary.warnings && importSummary.warnings.length > 0 && (
+                <div style={{ marginTop: '0.25rem', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--status-pending-border)', padding: '0.75rem', borderRadius: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--status-pending-text)', marginBottom: '0.35rem' }}>
+                    Review Warnings ({importSummary.warnings.length}):
+                  </div>
+                  {importSummary.warnings.map((warnStr, idx) => (
+                    <div key={idx} style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', padding: '0.15rem 0' }}>
+                      • {warnStr}
                     </div>
                   ))}
                 </div>
@@ -1343,10 +1435,16 @@ export default function BulkImportExportModal({
 
                 <div style={{ padding: '0.75rem 1rem', borderRadius: '8px', backgroundColor: 'var(--status-pending-bg)', border: '1px solid var(--status-pending-border)' }}>
                   <div style={{ fontSize: '0.72rem', color: 'var(--status-pending-text)', fontWeight: 600 }}>
-                    {mode === 'assets' ? 'Unassigned / In Stock' : 'Notices / Exited'}
+                    {mode === 'assets'
+                      ? (preflightStats.duplicates > 0 ? 'Unassigned / Dupes' : 'Unassigned / In Stock')
+                      : 'Notices / Issues'}
                   </div>
                   <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--status-pending-text)' }}>
-                    {mode === 'assets' ? preflightStats.unassigned : preflightStats.notices}
+                    {mode === 'assets'
+                      ? (preflightStats.duplicates > 0
+                          ? `${preflightStats.unassigned} / ${preflightStats.duplicates}`
+                          : preflightStats.unassigned)
+                      : preflightStats.notices}
                   </div>
                 </div>
               </div>

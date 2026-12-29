@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './components/common/Toast';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import { FullScreenLoader, TopProgressBar } from './components/common/LoadingAnimation';
+import QuickAssistBar from './components/common/QuickAssistBar';
 import Sidebar from './components/layout/Sidebar';
 import Header from './components/layout/Header';
 import AppLayout from './components/layout/AppLayout';
@@ -34,6 +35,7 @@ import SoftwareManagement from './components/software/SoftwareManagement';
 import NetworkManagement from './components/network/NetworkManagement';
 import ReportsView from './components/reports/ReportsView';
 import AuditLogView from './components/audit/AuditLogView';
+import PhysicalAuditView from './components/audit/PhysicalAuditView';
 import UserManagement from './components/users/UserManagement';
 import InventoryView from './components/inventory/InventoryView';
 import InwardRegister from './components/inward/InwardRegister';
@@ -55,7 +57,7 @@ const getInitialActivePage = () => {
 };
 
 function ITAMApp() {
-  const { user, isSuperAdmin, isAdmin, isUserOnly, canManageUsers, canViewAuditLogs } = useAuth();
+  const { user, isSuperAdmin, isAdmin, isUserOnly, canManageUsers, canViewAuditLogs, activePlant } = useAuth();
   const toast = useToast();
   const [activePage, setActivePageState] = useState(getInitialActivePage);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -160,6 +162,7 @@ function ITAMApp() {
   const [selectedAssetForLabel, setSelectedAssetForLabel] = useState(null);
   const [assetToDelete, setAssetToDelete] = useState(null);
   const [showBulkImportModal, setShowBulkImportModal] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   // Load all enterprise data
   const loadData = useCallback(async () => {
@@ -251,7 +254,7 @@ function ITAMApp() {
         .catch(() => {});
     }, 20000);
     return () => clearInterval(interval);
-  }, [loadData]);
+  }, [loadData, activePlant]);
 
   // Counts by category for sidebar badges
   const countsByCategory = useMemo(() => {
@@ -499,11 +502,12 @@ function ITAMApp() {
         openEmployeeProfile(emp);
       }}
       onNavigate={(page) => setActivePage(page)}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
     />
   );
 
   const content = (
-    <>
+    <div key={`${activePlant}-${activePage}`} className="af-page-enter">
       {/* DASHBOARD */}
       {activePage === 'dashboard' && (
         <Dashboard
@@ -856,6 +860,8 @@ function ITAMApp() {
       )}
 
       {/* AUDIT LOGS */}
+      {activePage === 'physical-audit' && <PhysicalAuditView />}
+
       {activePage === 'audit-logs' && (
         <AuditLogView />
       )}
@@ -983,6 +989,7 @@ function ITAMApp() {
         'network-devices',
         'reports',
         'audit-logs',
+        'physical-audit',
         'settings-master',
         'user-management',
       ].includes(activePage) && !isAssetListingPage && (
@@ -1007,7 +1014,7 @@ function ITAMApp() {
           onDelete={(asset) => handleDeleteAsset(asset)}
         />
       )}
-    </>
+    </div>
   );
 
   return (
@@ -1028,6 +1035,12 @@ function ITAMApp() {
       >
         {content}
       </AppLayout>
+
+      <QuickAssistBar
+        onNavigate={(page) => setActivePage(page)}
+        externalOpen={shortcutsOpen}
+        setExternalOpen={setShortcutsOpen}
+      />
 
       {/* Global Action Modals */}
       {selectedEmployeeForProfile && (

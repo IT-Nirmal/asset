@@ -57,22 +57,24 @@ export const normalizeRole = (role) => {
 /**
  * Generate a cryptographically signed HMAC-SHA256 JWT
  */
-export const generateToken = (user) => {
+export const generateToken = (user, { rememberMe = false } = {}) => {
   const secret = getJwtSecret();
   const header = { alg: 'HS256', typ: 'JWT' };
   const role = normalizeRole(user.role);
   const username = user.username || user.email?.split('@')[0] || user.name;
   const now = Math.floor(Date.now() / 1000);
+  const ttlSeconds = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60; // 30 days if Remember Me, else 24 hours
   const payload = {
     userId: String(user._id || user.id),
     name: user.name,
     username: username,
     email: user.email,
     role: role,
+    site: user.site || 'Baisgodam',
     department: user.department || 'IT',
     employeeId: user.employeeId || null,
     iat: now,
-    exp: now + 7 * 24 * 60 * 60, // 7 days validity
+    exp: now + ttlSeconds,
   };
 
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
@@ -254,6 +256,7 @@ export const authenticateToken = async (req, res, next) => {
       email: user.email,
       role: normalizeRole(user.role),
       rawRole: user.role,
+      site: user.site || 'Baisgodam',
       department: user.department,
       employeeId: user.employeeId,
       active: user.active,
@@ -298,6 +301,7 @@ export const optionalAuth = async (req, res, next) => {
           email: user.email,
           role: normalizeRole(user.role),
           rawRole: user.role,
+          site: user.site || 'Baisgodam',
           department: user.department,
           employeeId: user.employeeId,
           active: user.active,

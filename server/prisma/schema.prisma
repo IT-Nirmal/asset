@@ -10,6 +10,7 @@ datasource db {
 model Asset {
   id                        String    @id @default(cuid())
   sn                        Int?
+  site                      String    @default("Baisgodam")
   plant                     String    @default("Vitromed")
   assetNo                   String?
   assignedEmployeeId        String?
@@ -95,6 +96,7 @@ model Asset {
   @@index([status])
   @@index([category])
   @@index([deviceType])
+  @@index([site])
   @@index([plant])
   @@index([department])
   @@index([userName])
@@ -111,6 +113,7 @@ model User {
   email       String    @unique
   password    String
   role        String    @default("User")
+  site        String    @default("Baisgodam")
   department  String    @default("IT")
   employeeId  String?
   avatar      String?
@@ -124,14 +127,16 @@ model User {
 
   @@index([username])
   @@index([role])
+  @@index([site])
   @@index([active])
   @@map("users")
 }
 
 model Department {
   id                   String   @id @default(cuid())
-  name                 String   @unique
-  code                 String   @unique
+  site                 String   @default("Baisgodam")
+  name                 String
+  code                 String
   manager              String   @default("Head of Department")
   location             String   @default("Vitromed")
   hodEmployeeId        String?
@@ -139,6 +144,9 @@ model Department {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
+  @@unique([site, name])
+  @@unique([site, code])
+  @@index([site])
   @@index([hodEmployeeId])
   @@index([hodAccountEmployeeId])
   @@map("departments")
@@ -146,6 +154,7 @@ model Department {
 
 model Location {
   id        String   @id @default(cuid())
+  site      String   @default("Baisgodam")
   name      String
   building  String   @default("Tower A")
   floor     String   @default("1st Floor")
@@ -154,13 +163,15 @@ model Location {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([site])
   @@index([name])
   @@map("locations")
 }
 
 model Employee {
   id                   String    @id @default(cuid())
-  employeeId           String    @unique
+  site                 String    @default("Baisgodam")
+  employeeId           String
   empCode              String?
   name                 String
   email                String
@@ -174,9 +185,12 @@ model Employee {
   status               String    @default("Active")
   allocatedAssetsCount Int       @default(0)
   isHodAccount         Boolean   @default(false)
+  maneger              String?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
+  @@unique([site, employeeId])
+  @@index([site])
   @@index([department])
   @@index([status])
   @@index([name])
@@ -200,6 +214,7 @@ model Vendor {
 
 model Software {
   id           String    @id @default(cuid())
+  site         String    @default("Baisgodam")
   softwareName String
   version      String    @default("1.0")
   vendor       String    @default("Microsoft")
@@ -214,6 +229,7 @@ model Software {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  @@index([site])
   @@index([softwareName])
   @@index([vendor])
   @@map("softwares")
@@ -221,6 +237,7 @@ model Software {
 
 model NetworkDevice {
   id              String   @id @default(cuid())
+  site            String   @default("Baisgodam")
   hostname        String
   deviceType      String   @default("Switch")
   ipAddress       String
@@ -237,6 +254,7 @@ model NetworkDevice {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  @@index([site])
   @@index([hostname])
   @@index([ipAddress])
   @@map("network_devices")
@@ -244,6 +262,7 @@ model NetworkDevice {
 
 model Maintenance {
   id                 String    @id @default(cuid())
+  site               String    @default("Baisgodam")
   maintenanceId      String    @unique
   ticketId           String?
   assetId            String
@@ -297,6 +316,7 @@ model Maintenance {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
+  @@index([site])
   @@index([assetId])
   @@index([status])
   @@index([employeeId])
@@ -306,6 +326,7 @@ model Maintenance {
 
 model Inward {
   id                  String    @id @default(cuid())
+  site                String    @default("Baisgodam")
   inwardNumber        String    @unique
   receivedDate        DateTime  @default(now())
   inwardDate          DateTime  @default(now())
@@ -334,6 +355,7 @@ model Inward {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
+  @@index([site])
   @@index([status])
   @@index([vendor])
   @@map("inwards")
@@ -341,6 +363,7 @@ model Inward {
 
 model Transfer {
   id                     String    @id @default(cuid())
+  site                   String    @default("Baisgodam")
   transferId             String    @unique
   assetId                String
   assetTag               String?
@@ -386,6 +409,7 @@ model Transfer {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
+  @@index([site])
   @@index([assetId])
   @@index([status])
   @@index([fromEmployeeId])
@@ -395,6 +419,7 @@ model Transfer {
 
 model AuditLog {
   id               String   @id @default(cuid())
+  site             String   @default("Baisgodam")
   auditId          String?  @unique
   userId           String?
   username         String
@@ -423,6 +448,7 @@ model AuditLog {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  @@index([site])
   @@index([timestamp(sort: Desc)])
   @@index([createdAt(sort: Desc)])
   @@index([module, action])
@@ -439,6 +465,7 @@ model AuditLog {
 
 model Notification {
   id                  String   @id @default(cuid())
+  site                String   @default("Baisgodam")
   title               String
   message             String
   type                String   @default("alert")
@@ -453,6 +480,7 @@ model Notification {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
+  @@index([site])
   @@index([read, createdAt(sort: Desc)])
   @@index([recipientUserId])
   @@index([recipientEmployeeId])
@@ -464,6 +492,7 @@ model Notification {
 
 model PurchaseOrder {
   id                   String    @id @default(cuid())
+  site                 String    @default("Baisgodam")
   poNumber             String    @unique
   vendorName           String
   orderDate            DateTime  @default(now())
@@ -476,12 +505,14 @@ model PurchaseOrder {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
+  @@index([site])
   @@index([status])
   @@map("purchase_orders")
 }
 
 model Invoice {
   id            String   @id @default(cuid())
+  site          String   @default("Baisgodam")
   invoiceNumber String   @unique
   poNumber      String?
   vendorName    String
@@ -494,6 +525,7 @@ model Invoice {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  @@index([site])
   @@index([poNumber])
   @@map("invoices")
 }

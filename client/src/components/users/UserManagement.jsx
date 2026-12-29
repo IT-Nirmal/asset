@@ -26,7 +26,10 @@ import PermissionOverrideModal from './PermissionOverrideModal';
 import UserActivityModal from './UserActivityModal';
 
 export default function UserManagement() {
-  const { user: currentUser, isSuperAdmin, isAdmin } = useAuth();
+  const { user: currentUser, isSuperAdmin, isAdmin, availableSites, activePlant, userSite } = useAuth();
+  const defaultNewUserSite = isSuperAdmin
+    ? (activePlant && activePlant !== 'ALL' ? activePlant : 'Baisgodam')
+    : userSite;
   const toast = useToast();
 
   const [users, setUsers] = useState([]);
@@ -51,6 +54,7 @@ export default function UserManagement() {
     email: '',
     password: '',
     role: 'User',
+    site: defaultNewUserSite,
     department: 'IT Infrastructure',
   });
 
@@ -59,6 +63,7 @@ export default function UserManagement() {
     name: '',
     email: '',
     role: 'User',
+    site: defaultNewUserSite,
     department: '',
     password: '',
     active: true,
@@ -79,7 +84,11 @@ export default function UserManagement() {
 
   useEffect(() => {
     loadUsers();
-  }, []);
+  }, [activePlant]);
+
+  useEffect(() => {
+    setCreateForm((prev) => ({ ...prev, site: defaultNewUserSite }));
+  }, [defaultNewUserSite]);
 
   // Compute counts
   const totalUsers = users.length;
@@ -197,6 +206,7 @@ export default function UserManagement() {
         email: '',
         password: '',
         role: 'User',
+        site: defaultNewUserSite,
         department: 'IT Infrastructure',
       });
       await loadUsers();
@@ -217,6 +227,7 @@ export default function UserManagement() {
       name: targetUser.name || '',
       email: targetUser.email || '',
       role: targetUser.canonicalRole || targetUser.role || 'User',
+      site: targetUser.site || 'Baisgodam',
       department: targetUser.department || 'IT Infrastructure',
       password: '',
       active: targetUser.active !== false,
@@ -540,7 +551,7 @@ export default function UserManagement() {
                 <th style={{ padding: '0.85rem 0.75rem', textAlign: 'center', width: '60px', whiteSpace: 'nowrap' }}>Sr. No.</th>
                 <th style={{ padding: '0.85rem 1rem' }}>User / Credentials</th>
                 <th style={{ padding: '0.85rem 1rem' }}>Assigned Role</th>
-                <th style={{ padding: '0.85rem 1rem' }}>Department</th>
+                <th style={{ padding: '0.85rem 1rem' }}>Plant / Department</th>
                 <th style={{ padding: '0.85rem 1rem' }}>Account Status</th>
                 <th style={{ padding: '0.85rem 1rem' }}>Last Login / Origin IP</th>
                 <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>
@@ -631,9 +642,26 @@ export default function UserManagement() {
                       {/* Role Badge */}
                       <td style={{ padding: '0.85rem 1rem' }}>{getRoleBadge(displayRole)}</td>
 
-                      {/* Department */}
+                      {/* Plant & Department */}
                       <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                        {u.department || 'IT Infrastructure'}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              width: 'fit-content',
+                              padding: '0.12rem 0.45rem',
+                              borderRadius: '4px',
+                              fontSize: '0.68rem',
+                              fontWeight: 700,
+                              background: (u.site || 'Baisgodam') === 'Sitapura' ? 'rgba(139, 92, 246, 0.14)' : 'rgba(14, 165, 233, 0.14)',
+                              color: (u.site || 'Baisgodam') === 'Sitapura' ? '#7c3aed' : '#0284c7',
+                            }}
+                          >
+                            {u.site || 'Baisgodam'}
+                          </span>
+                          <span>{u.department || 'IT Infrastructure'}</span>
+                        </div>
                       </td>
 
                       {/* Status */}
@@ -861,6 +889,22 @@ export default function UserManagement() {
                   />
                 </div>
 
+                <div className="form-group">
+                  <label className="form-label">Plant / Site *</label>
+                  <select
+                    className="form-control"
+                    value={createForm.site}
+                    disabled={!isSuperAdmin}
+                    onChange={(e) => setCreateForm({ ...createForm, site: e.target.value })}
+                  >
+                    {(availableSites || []).map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.label || s.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
                   <div className="form-group">
                     <label className="form-label">Role Assignment *</label>
@@ -936,6 +980,22 @@ export default function UserManagement() {
                     value={editForm.email}
                     onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                   />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Plant / Site</label>
+                  <select
+                    className="form-control"
+                    value={editForm.site}
+                    disabled={!isSuperAdmin}
+                    onChange={(e) => setEditForm({ ...editForm, site: e.target.value })}
+                  >
+                    {(availableSites || []).map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.label || s.code}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>

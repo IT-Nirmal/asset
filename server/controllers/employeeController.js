@@ -9,14 +9,27 @@ import {
 import { recordAuditLog, calculateDiff, sanitizeData } from '../utils/auditService.js';
 import { normalizeRole } from '../middleware/auth.js';
 import { escapeRegex, normalizeDepartmentName } from '../utils/textHelpers.js';
+import {
+  DEFAULT_SITE,
+  applySiteScope,
+  resolveActiveSiteFilter,
+  resolveWriteSite,
+  canAccessSiteRecord,
+  sendCrossSiteDenied,
+} from '../utils/siteScope.js';
 
-const findEmployeeByIdentifier = async (id, { includeName = true } = {}) => {
+const findEmployeeByIdentifier = async (id, { includeName = true, site = null } = {}) => {
   if (!id) return null;
   const byId = await Employee.findById(id);
-  if (byId) return byId;
+  if (byId) {
+    if (site && (byId.site || DEFAULT_SITE) !== site) return null;
+    return byId;
+  }
   const conditions = [{ employeeId: id }, { email: id.toLowerCase() }];
   if (includeName) conditions.push({ name: id });
-  return Employee.findOne({ $or: conditions });
+  const q = { $or: conditions };
+  if (site) q.site = site;
+  return Employee.findOne(q);
 };
 
 // Normalize optional email/phone without fabricating placeholder values:
@@ -54,9 +67,11 @@ export const getEmployees = async (req, res) => {
       if (req.user.employeeId) userConditions.push({ employeeId: req.user.employeeId });
       query = userConditions.length > 0 ? { $or: userConditions } : { name: req.user.name };
     }
-    let employees = await Employee.find(query).sort({ name: 1 });
-    if (!employees || employees.length === 0) {
-      const assetsWithUsers = await Asset.find({ userName: { $nin: ['Unassigned', '', null] } });
+    let employees = await Employee.find(applySiteScope(query, req)).sort({ name: 1 });
+    const scope = resolveActiveSiteFilter(req);
+    const isDefaultSiteScope = scope.mode === 'all' || scope.site === DEFAULT_SITE;
+    if (isDefaultSiteScope && (!employees || employees.length === 0)) {
+      const assetsWithUsers = await Asset.find(applySiteScope({ userName: { $nin: ['Unassigned', '', null] } }, req));
       const seen = new Set();
       const newEmps = [];
       let idx = 1001;
@@ -65,6 +80,7 @@ export const getEmployees = async (req, res) => {
         if (u && !seen.has(u.toLowerCase())) {
           seen.add(u.toLowerCase());
           newEmps.push({
+            site: a.site || DEFAULT_SITE,
             employeeId: a.empCode || `VIT-${idx++}`,
             name: u.charAt(0).toUpperCase() + u.slice(1),
             email: normalizeOptionalContact(a.mailId, { lowercase: true }),
@@ -80,7 +96,7 @@ export const getEmployees = async (req, res) => {
         try {
           await Employee.insertMany(newEmps, { ordered: false });
         } catch {}
-        employees = await Employee.find().sort({ name: 1 });
+        employees = await Employee.find(applySiteScope(query, req)).sort({ name: 1 });
       }
     }
     res.status(200).json({ success: true, data: employees });
@@ -92,7 +108,7 @@ export const getEmployees = async (req, res) => {
 export const getEmployeeById = async (req, res) => {
   try {
     const employee = await Employee.findById(req.params.id);
-    if (!employee) return res.status(404).json({ success: false, message: 'Employee not found' });
+    if (!employee || !canAccessSiteRecord(employee, req)) return sendCrossSiteDenied(res, 'Employee');
     res.status(200).json({ success: true, data: employee });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -101,7 +117,8 @@ export const getEmployeeById = async (req, res) => {
 
 export const createEmployee = async (req, res) => {
   try {
-    let { employeeId, sapId, name, email, department, location, designation, phone, status, actorName } = req.body;
+    let { employeeId, sapId, name, email, department, location, designation, phone, status, actorName, site } = req.body;
+    const targetSite = resolveWriteSite(req, site);
 
     if (!name?.trim()) {
       return res.status(400).json({ success: false, message: 'Employee name is required' });
@@ -110,7 +127,7 @@ export const createEmployee = async (req, res) => {
     // Normalize empty or dummy N/A employee IDs
     const isBlankOrNA = !employeeId?.trim() || ['n/a', 'na', 'none', '-', 'null'].includes(employeeId.trim().toLowerCase());
     if (isBlankOrNA) {
-      const highestEmp = await Employee.findOne({ employeeId: /^VIT-\d+$/ }).sort({ employeeId: -1 });
+      const highestEmp = await Employee.findOne({ site: targetSite, employeeId: /^VIT-\d+$/ }).sort({ employeeId: -1 });
       let nextNum = 1001;
       if (highestEmp && highestEmp.employeeId) {
         const num = parseInt(highestEmp.employeeId.replace('VIT-', ''), 10);
@@ -119,21 +136,24 @@ export const createEmployee = async (req, res) => {
       employeeId = `VIT-${nextNum}`;
     }
 
-    const existingId = await Employee.findOne({ employeeId: employeeId.trim() });
+    const existingId = await Employee.findOne({ site: targetSite, employeeId: employeeId.trim() });
     if (existingId) {
       return res.status(400).json({ success: false, message: `Employee ID "${employeeId}" is already assigned to ${existingId.name}` });
     }
 
     email = normalizeOptionalContact(email, { lowercase: true });
     phone = normalizeOptionalContact(phone);
+    const defaultLoc = targetSite === 'Sitapura' ? 'Sitapura' : '22Godam';
 
     const employee = await Employee.create({
+      site: targetSite,
       employeeId: employeeId.trim(),
       sapId: sapId?.trim() || '',
       name: name.trim(),
       email,
       department: normalizeDepartmentName(department) || 'General',
-      location: location?.trim() || '22Godam',
+      plant: targetSite === 'Sitapura' ? (location?.trim() || 'Sitapura') : (location?.trim() || 'Vitromed'),
+      location: location?.trim() || defaultLoc,
       designation: designation?.trim() || 'Associate',
       phone,
       status: status || 'Active',
@@ -157,13 +177,14 @@ export const createEmployee = async (req, res) => {
 
 export const bulkImportEmployees = async (req, res) => {
   try {
-    const { employees: rawEmployees, actorName, updateExisting = false } = req.body;
+    const { employees: rawEmployees, actorName, updateExisting = false, site } = req.body;
+    const targetSite = resolveWriteSite(req, site);
 
     if (!Array.isArray(rawEmployees) || rawEmployees.length === 0) {
       return res.status(400).json({ success: false, message: 'No employee records provided for bulk import' });
     }
 
-    const existingEmployees = await Employee.find({}, { employeeId: 1, email: 1, name: 1, department: 1, location: 1, designation: 1, phone: 1, status: 1 });
+    const existingEmployees = await Employee.find({ site: targetSite }, { employeeId: 1, email: 1, name: 1, department: 1, location: 1, designation: 1, phone: 1, status: 1 });
     let nextNum = 1001;
     existingEmployees.forEach((e) => {
       const m = String(e.employeeId || '').trim().match(/^VIT-(\d+)$/i);
@@ -232,12 +253,14 @@ export const bulkImportEmployees = async (req, res) => {
       return '';
     };
 
-    const results = { created: [], updated: [], skipped: [], errors: [] };
+    const results = { created: [], updated: [], skipped: [], errors: [], warnings: [] };
     const toInsert = [];
+    const defaultLoc = targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed';
+    const isValidEmail = (e) => !e || /^n\/?a$/i.test(e) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
     for (let i = 0; i < rawEmployees.length; i++) {
       const item = rawEmployees[i];
-      const rowNum = i + 1;
+      const rowNum = item?.__excelRow || i + 1;
       if (!item || typeof item !== 'object') {
         results.errors.push({ row: rowNum, message: 'Invalid row object' });
         continue;
@@ -253,33 +276,45 @@ export const bulkImportEmployees = async (req, res) => {
       let sapId = getEmpVal(item, 'sapId', 'SAP ID', 'SAP User ID', 'SAP Code', 'SAP');
       if (isBlankOrNA(sapId)) sapId = '';
 
-      const { hasColumn: hasEmailColumn, value: email } = extractOptionalField(
+      const { hasColumn: hasEmailColumn, value: rawEmail } = extractOptionalField(
         item,
-        ['email', 'emailaddress', 'emailid', 'corporateemail', 'mail', 'mailid', 'mailids'],
+        ['email', 'emailaddress', 'emailid', 'corporateemail', 'officialemail', 'mail', 'mailid', 'mailids'],
         { lowercase: true }
       );
+      let email = rawEmail;
+      if (email && !isValidEmail(email)) {
+        results.warnings.push(`Row ${rowNum} (${name}): Invalid email format "${email}" ignored`);
+        email = '';
+      }
 
-      const department = normalizeDepartmentName(getEmpVal(item, 'department', 'Department', 'Dept', 'Division', 'Unit')) || 'General';
-      const location = getEmpVal(item, 'location', 'Plant Location', 'Plant', 'Location', 'Site', 'Facility', 'Branch') || 'Vitromed';
+      const department = normalizeDepartmentName(getEmpVal(item, 'department', 'Department', 'Dept', 'Dept.', 'Division', 'Unit')) || 'General';
+      const rawLocation = getEmpVal(item, 'location', 'Plant Location', 'Plant', 'Location', 'Site', 'Facility', 'Branch');
+      const location = rawLocation || defaultLoc;
       const designation = getEmpVal(item, 'designation', 'Designation', 'Job Title', 'Title', 'Role', 'Position') || 'Staff Associate';
       const { hasColumn: hasPhoneColumn, value: phone } = extractOptionalField(
         item,
         ['phone', 'phonenumber', 'mobile', 'mobileno', 'mobilenumber', 'mobno', 'mob', 'officialnumber', 'contact', 'contactno', 'contactnumber', 'cell']
       );
-      const status = normalizeStatus(getEmpVal(item, 'status', 'Status', 'Emp Status', 'State'));
+      const rawStatus = getEmpVal(item, 'status', 'Status', 'Emp Status', 'State');
+      const status = normalizeStatus(rawStatus);
 
       const normName = name.toLowerCase().replace(/\s+/g, ' ');
       const normDept = department.toLowerCase().replace(/\s+/g, ' ');
       const normId = !isBlankOrNA(rawId) ? rawId.toLowerCase() : '';
 
       // Match existing record:
-      // 1. If valid ID provided, match only if candidate in DB has the same name
+      // 1. Direct valid Employee ID match (exact name, or when updateExisting is enabled and ID is not auto-generated)
       let existingRecord = null;
       if (normId && existingIdMap.has(normId)) {
         const candidate = existingIdMap.get(normId);
         const candName = (candidate.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
         if (candName === normName) {
           existingRecord = candidate;
+        } else if (updateExisting && candidate._id && !/^vit-\d+$/i.test(normId)) {
+          existingRecord = candidate;
+          results.warnings.push(`Row ${rowNum} (${rawId}): Updated name from "${candidate.name}" to "${name}" by matching Employee ID.`);
+        } else {
+          results.warnings.push(`Row ${rowNum} (${name}): Employee ID "${rawId}" already belongs to "${candidate.name}".`);
         }
       }
 
@@ -339,12 +374,12 @@ export const bulkImportEmployees = async (req, res) => {
                 name,
                 sapId: sapId || existingRecord.sapId || '',
                 email: hasEmailColumn ? email : existingRecord.email,
-                department: department || existingRecord.department || 'General',
-                location: location || existingRecord.location || 'Vitromed',
-                plant: location || existingRecord.plant || 'Vitromed',
-                designation: designation || existingRecord.designation || 'Staff Associate',
+                department: department !== 'General' ? department : (existingRecord.department || 'General'),
+                location: rawLocation || existingRecord.location || defaultLoc,
+                plant: rawLocation || existingRecord.plant || defaultLoc,
+                designation: designation !== 'Staff Associate' ? designation : (existingRecord.designation || 'Staff Associate'),
                 phone: hasPhoneColumn ? phone : existingRecord.phone || '',
-                status,
+                status: rawStatus ? status : (existingRecord.status || 'Active'),
               },
               { new: true }
             );
@@ -389,6 +424,7 @@ export const bulkImportEmployees = async (req, res) => {
 
       const newDoc = {
         _batchRow: rowNum,
+        site: targetSite,
         employeeId: finalId,
         empCode: finalId,
         sapId,
@@ -446,9 +482,10 @@ export const updateEmployee = async (req, res) => {
   try {
     const { id } = req.params;
     const oldEmp = await Employee.findById(id);
-    if (!oldEmp) {
-      return res.status(404).json({ success: false, message: 'Employee record not found' });
+    if (!oldEmp || !canAccessSiteRecord(oldEmp, req)) {
+      return sendCrossSiteDenied(res, 'Employee record');
     }
+    const empSite = oldEmp.site || DEFAULT_SITE;
 
     const { employeeId, sapId, name, email, department, location, designation, phone, status, actorName } = req.body;
     const previousId = oldEmp.employeeId;
@@ -457,7 +494,7 @@ export const updateEmployee = async (req, res) => {
     if (employeeId && employeeId.trim() !== oldEmp.employeeId) {
       const isNA = ['n/a', 'na', 'none', '-', 'null'].includes(employeeId.trim().toLowerCase());
       if (!isNA) {
-        const existing = await Employee.findOne({ employeeId: employeeId.trim(), _id: { $ne: id } });
+        const existing = await Employee.findOne({ site: empSite, employeeId: employeeId.trim(), _id: { $ne: id } });
         if (existing) {
           return res.status(400).json({ success: false, message: `Employee ID "${employeeId}" is already assigned to ${existing.name}` });
         }
@@ -486,6 +523,7 @@ export const updateEmployee = async (req, res) => {
       const escapedPrevId = escapeRegex(previousId);
       await Asset.updateMany(
         {
+          site: empSite,
           $or: [
             { userName: { $regex: new RegExp(`^${escapedPrevName}$`, 'i') } },
             { empCode: { $regex: new RegExp(`^${escapedPrevId}$`, 'i') } },
@@ -526,8 +564,8 @@ export const deleteEmployee = async (req, res) => {
   try {
     const { id } = req.params;
     const emp = await Employee.findById(id);
-    if (!emp) {
-      return res.status(404).json({ success: false, message: 'Employee record not found' });
+    if (!emp || !canAccessSiteRecord(emp, req)) {
+      return sendCrossSiteDenied(res, 'Employee record');
     }
 
     if (emp.isHodAccount) {
@@ -538,6 +576,7 @@ export const deleteEmployee = async (req, res) => {
     }
 
     const assignedCount = await Asset.countDocuments({
+      site: emp.site || DEFAULT_SITE,
       $or: [{ userName: emp.name }, { empCode: emp.employeeId }],
     });
 
@@ -578,10 +617,11 @@ export const deleteEmployee = async (req, res) => {
 export const getEmployeeAssets = async (req, res) => {
   try {
     const { id } = req.params;
-    const emp = await findEmployeeByIdentifier(id);
+    const scope = resolveActiveSiteFilter(req);
+    const emp = await findEmployeeByIdentifier(id, { site: scope.mode === 'single' ? scope.site : null });
 
-    if (!emp) {
-      return res.status(404).json({ success: false, message: 'Employee not found' });
+    if (!emp || !canAccessSiteRecord(emp, req)) {
+      return sendCrossSiteDenied(res, 'Employee');
     }
 
     // RBAC: If caller is regular 'User', verify they are accessing their own employee profile
@@ -612,6 +652,7 @@ export const getEmployeeAssets = async (req, res) => {
     }
 
     const assets = await Asset.find({
+      site: emp.site || DEFAULT_SITE,
       status: { $in: ['Assigned', 'Under Maintenance'] },
       $or: orConditions,
     }).sort({ createdAt: -1 });
@@ -638,16 +679,18 @@ export const getEmployeeAssets = async (req, res) => {
 export const getEmployeeHistory = async (req, res) => {
   try {
     const { id } = req.params;
-    const emp = await findEmployeeByIdentifier(id);
+    const scope = resolveActiveSiteFilter(req);
+    const emp = await findEmployeeByIdentifier(id, { site: scope.mode === 'single' ? scope.site : null });
 
-    if (!emp) {
-      return res.status(404).json({ success: false, message: 'Employee not found' });
+    if (!emp || !canAccessSiteRecord(emp, req)) {
+      return sendCrossSiteDenied(res, 'Employee');
     }
 
     const escapedName = escapeRegex(emp.name);
     const escapedCode = escapeRegex(emp.employeeId);
 
     const assets = await Asset.find({
+      site: emp.site || DEFAULT_SITE,
       $or: [
         { userName: { $regex: new RegExp(`^${escapedName}$`, 'i') } },
         { empCode: { $regex: new RegExp(`^${escapedCode}$`, 'i') } },
@@ -702,10 +745,11 @@ export const employeeExit = async (req, res) => {
     const { id } = req.params;
     const { exitDate, exitRemarks, workingCondition, assetIds, actorName } = req.body;
 
-    const emp = await findEmployeeByIdentifier(id, { includeName: false });
+    const scope = resolveActiveSiteFilter(req);
+    const emp = await findEmployeeByIdentifier(id, { includeName: false, site: scope.mode === 'single' ? scope.site : null });
 
-    if (!emp) {
-      return res.status(404).json({ success: false, message: 'Employee not found' });
+    if (!emp || !canAccessSiteRecord(emp, req)) {
+      return sendCrossSiteDenied(res, 'Employee');
     }
 
     emp.status = 'Resigned';
@@ -724,6 +768,7 @@ export const employeeExit = async (req, res) => {
     const escapedCode = escapeRegex(emp.employeeId);
 
     const assetQuery = {
+      site: emp.site || DEFAULT_SITE,
       status: { $in: ['Assigned', 'Under Maintenance'] },
       $or: [
         { userName: { $regex: new RegExp(`^${escapedName}$`, 'i') } },

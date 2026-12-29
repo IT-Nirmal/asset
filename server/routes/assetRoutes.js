@@ -231,8 +231,8 @@ router.route('/vendors')
   .post(authenticateToken, requireAdmin, createVendor);
 router.route('/vendors/:id')
   .get(authenticateToken, getVendorById)
-  .put(authenticateToken, requireAdmin, updateVendor)
-  .delete(authenticateToken, requireAdmin, deleteVendor);
+  .put(authenticateToken, requireSuperAdmin, updateVendor)
+  .delete(authenticateToken, requireSuperAdmin, deleteVendor);
 
 // ----------------- SOFTWARE ASSET MANAGEMENT (SAM) -----------------
 router.route('/software')
