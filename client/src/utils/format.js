@@ -55,15 +55,25 @@ export const openAttachmentDocument = (doc) => {
 
   try {
     if (fileUrl.startsWith('data:')) {
-      const parts = fileUrl.split(',');
-      const mime = parts[0].match(/:(.*?);/)?.[1] || 'application/octet-stream';
-      const bstr = atob(parts[1]);
-      let n = bstr.length;
-      const u8arr = new Uint8Array(n);
-      while (n--) {
-        u8arr[n] = bstr.charCodeAt(n);
+      const base64Marker = ';base64,';
+      const markerIdx = fileUrl.indexOf(base64Marker);
+      let blob;
+      if (markerIdx !== -1) {
+        const mime = fileUrl.slice(5, markerIdx).split(';')[0] || 'application/octet-stream';
+        const cleanBase64 = fileUrl.slice(markerIdx + base64Marker.length).replace(/\s+/g, '');
+        const bstr = atob(cleanBase64);
+        let n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        while (n--) {
+          u8arr[n] = bstr.charCodeAt(n);
+        }
+        blob = new Blob([u8arr], { type: mime });
+      } else {
+        const commaIdx = fileUrl.indexOf(',');
+        const mime = commaIdx !== -1 ? fileUrl.slice(5, commaIdx).split(';')[0] : 'application/octet-stream';
+        const body = commaIdx !== -1 ? decodeURIComponent(fileUrl.slice(commaIdx + 1)) : '';
+        blob = new Blob([body], { type: mime || 'application/octet-stream' });
       }
-      const blob = new Blob([u8arr], { type: mime });
       const blobUrl = URL.createObjectURL(blob);
       const win = window.open(blobUrl, '_blank');
       if (!win) {
@@ -74,6 +84,7 @@ export const openAttachmentDocument = (doc) => {
         a.click();
         document.body.removeChild(a);
       }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } else {
       window.open(fileUrl, '_blank');
     }

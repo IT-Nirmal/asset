@@ -540,7 +540,7 @@ export default function MaintenanceReturnModal({ isOpen, onClose, ticket, onSucc
                       </label>
                     )}
                     <span style={{ fontSize: '0.7rem', color: '#ef4444', display: 'block', marginTop: '0.2rem' }}>
-                      * Agar outside se repair hua hai toh uska PO attach karna zaroori hai.
+                      * PO is compulsory for external repairs *.
                     </span>
                   </div>
                 </div>

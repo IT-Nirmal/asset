@@ -1,11 +1,7 @@
 // Standardized Company Departments and Plants for Vitromed
 export const COMPANY_DEPARTMENTS = [
-  "Vitromed Baisgodam 3rd Floor",
-  "Vitromed Baisgodam 2nd Floor",
   "Accounts",
   "Production",
-  "Vitromed Baisgodam 1st Floor",
-  "JPPL",
   "Quality Lab",
   "HRD",
   "ETO & Dispatch",
@@ -25,4 +21,4 @@ export const COMPANY_DEPARTMENTS = [
   "Bio Tech & Marketing"
 ];
 
-export const COMPANY_PLANTS = ["Vitromed","Biotech","DTA Plant"];
+export const COMPANY_PLANTS = ["Vitromed BG", "Biotech", "DTA Plant", "JPPL"];

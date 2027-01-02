@@ -34,9 +34,11 @@ import {
   Barcode,
   Paperclip,
   RefreshCw,
+  ExternalLink,
 } from 'lucide-react';
 import { STATUS_COLORS } from './AssetTable';
 import { useToast } from '../common/Toast';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { resolveCanonicalEmployee } from '../../utils/employeeAssets';
 import logo from '../photos/VitromedLogo.png';
@@ -50,7 +52,7 @@ import {
   hasMachineCredentials,
 } from '../../constants/specifications';
 import { openAttachmentDocument } from '../../utils/format';
-import { renderPdfToImageDataUrl, printBillDirectly } from '../../utils/pdfRender';
+import { renderPdfToImageDataUrl, printBillDirectly, dataUrlToBlob } from '../../utils/pdfRender';
 import JsBarcode from 'jsbarcode';
 
 export default function AssetDetailsModal({
@@ -73,13 +75,16 @@ export default function AssetDetailsModal({
   onUpdate,
 }) {
   const toast = useToast();
+  const { user } = useAuth();
   // Local state for dynamic updates (e.g. uploading/removing bill image)
   const [currentAsset, setCurrentAsset] = useState(asset);
+  const [acknowledgingReceipt, setAcknowledgingReceipt] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [uploadingBill, setUploadingBill] = useState(false);
   const [pdfPreviewImage, setPdfPreviewImage] = useState(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState(null);
   const [renderingPdf, setRenderingPdf] = useState(false);
   const billFileInputRef = useRef(null);
   const docBarcodeRef = useRef(null);
@@ -87,6 +92,86 @@ export default function AssetDetailsModal({
   useEffect(() => {
     setCurrentAsset(asset);
   }, [asset]);
+
+  const cleanIdentity = (v) => {
+    const s = String(v || '').trim().toLowerCase();
+    return s && !['n/a', 'na', 'n\\a', 'none', '-', '--', 'null'].includes(s) ? s : '';
+  };
+
+  const isOwnAssignedAsset = (() => {
+    if (!currentAsset || !user) return false;
+    const status = String(currentAsset.status || '').trim().toLowerCase();
+    if (status !== 'assigned') return false;
+    const userEmail = cleanIdentity(user.email);
+    const userEmpId = cleanIdentity(user.employeeId || user.empCode);
+    const userName = cleanIdentity(user.name);
+    const matchedEmployee = (employees || []).find((emp) => {
+      if (!emp || emp.isHodAccount) return false;
+      const eId = String(emp._id || emp.id || '');
+      const eCode = cleanIdentity(emp.employeeId || emp.empCode);
+      const eMail = cleanIdentity(emp.email);
+      const eName = cleanIdentity(emp.name);
+      return (
+        (user.employeeId && (eId === String(user.employeeId) || eCode === userEmpId)) ||
+        (userEmail && eMail === userEmail) ||
+        (userName && eName === userName)
+      );
+    });
+    const myEmpDocIds = new Set(
+      [user.employeeId, matchedEmployee?._id, matchedEmployee?.id].filter(Boolean).map(String)
+    );
+    const myEmpCodes = new Set(
+      [userEmpId, cleanIdentity(matchedEmployee?.employeeId), cleanIdentity(matchedEmployee?.empCode)].filter(Boolean)
+    );
+    const myEmails = new Set([userEmail, cleanIdentity(matchedEmployee?.email)].filter(Boolean));
+    const myNames = new Set([userName, cleanIdentity(matchedEmployee?.name)].filter(Boolean));
+    const aMail = cleanIdentity(currentAsset.mailId);
+    const aCode = cleanIdentity(currentAsset.empCode);
+    const aUser = cleanIdentity(currentAsset.userName);
+    const aEmpId = currentAsset.assignedEmployeeId ? String(currentAsset.assignedEmployeeId) : '';
+    const hodDepts = Array.isArray(user.hodDepartments) ? user.hodDepartments : [];
+    const isHodCommon = hodDepts.some(
+      (h) =>
+        (aEmpId && h.hodAccountEmployeeId && aEmpId === String(h.hodAccountEmployeeId)) ||
+        (aCode && cleanIdentity(h.hodAccountCode) === aCode) ||
+        (aUser && cleanIdentity(h.hodAccountName) === aUser)
+    );
+    return (
+      isHodCommon ||
+      (aMail && myEmails.has(aMail)) ||
+      (aCode && myEmpCodes.has(aCode)) ||
+      (aEmpId && myEmpDocIds.has(aEmpId)) ||
+      (aUser && myNames.has(aUser))
+    );
+  })();
+
+  const handleAcknowledgeReceipt = async () => {
+    const assetId = currentAsset?._id || currentAsset?.id;
+    if (!assetId) return;
+    setAcknowledgingReceipt(true);
+    try {
+      const res = await api.acknowledgeAssetReceipt(assetId, {
+        notes: `Acknowledged by ${user?.name || 'Employee'} on ${new Date().toLocaleDateString('en-GB')}`,
+        actorName: user?.name || 'Employee',
+      });
+      const updated = res?.data || {
+        ...currentAsset,
+        receiptAcknowledged: true,
+        receiptAcknowledgedAt: new Date().toISOString(),
+      };
+      setCurrentAsset(updated);
+      if (onUpdate) onUpdate(updated);
+      if (res?.alreadyAcknowledged) {
+        toast.info(`Asset ${currentAsset.assetNo || currentAsset.sr} receipt is already confirmed.`);
+      } else {
+        toast.success(`Asset ${currentAsset.assetNo || currentAsset.sr} accepted and acknowledged!`, 'Receipt Confirmed');
+      }
+    } catch (err) {
+      toast.error('Failed to acknowledge receipt: ' + (err.message || 'Unknown error'));
+    } finally {
+      setAcknowledgingReceipt(false);
+    }
+  };
 
   const pairedParentId = currentAsset?.specifications?.pairedWithAssetId || '';
   const pairedParentNo = currentAsset?.specifications?.pairedWithAssetNo || '';
@@ -166,14 +251,39 @@ export default function AssetDetailsModal({
     }
   }, [currentAsset?.invoiceImage]);
 
-  const isPdfDocument = currentAsset?.invoiceImage?.startsWith('data:application/pdf');
+  const rawInvoiceImage = currentAsset?.invoiceImage || '';
+  const isPdfDocument = /^data:application\/(x-)?pdf/i.test(rawInvoiceImage) || /\.pdf(\?|$)/i.test(rawInvoiceImage);
+
+  // Convert PDF data URL to a real Blob Object URL so Chrome/Edge/Safari never block large data: iframes
+  useEffect(() => {
+    let createdUrl = null;
+    if (isPdfDocument && rawInvoiceImage.startsWith('data:')) {
+      try {
+        createdUrl = URL.createObjectURL(dataUrlToBlob(rawInvoiceImage));
+        setPdfBlobUrl(createdUrl);
+      } catch (err) {
+        console.warn('PDF Blob conversion failed:', err);
+        setPdfBlobUrl(null);
+      }
+    } else if (isPdfDocument && rawInvoiceImage) {
+      setPdfBlobUrl(rawInvoiceImage);
+    } else {
+      setPdfBlobUrl(null);
+    }
+    return () => {
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [isPdfDocument, rawInvoiceImage]);
 
   // Automatically render PDF to high-resolution image whenever a PDF invoice is loaded
   useEffect(() => {
     let isMounted = true;
-    if (currentAsset?.invoiceImage?.startsWith('data:application/pdf')) {
+    if (isPdfDocument && rawInvoiceImage.startsWith('data:')) {
       setRenderingPdf(true);
-      renderPdfToImageDataUrl(currentAsset.invoiceImage, 2)
+      setPdfPreviewImage(null);
+      renderPdfToImageDataUrl(rawInvoiceImage, 2)
         .then((renderedImg) => {
           if (isMounted) {
             setPdfPreviewImage(renderedImg);
@@ -191,7 +301,7 @@ export default function AssetDetailsModal({
     return () => {
       isMounted = false;
     };
-  }, [currentAsset?.invoiceImage]);
+  }, [isPdfDocument, rawInvoiceImage]);
 
   // Render 1D Barcode for official printed document
   useEffect(() => {
@@ -254,13 +364,30 @@ export default function AssetDetailsModal({
 
   const handleDownloadBill = () => {
     if (!currentAsset.invoiceImage) return;
+    let href = currentAsset.invoiceImage;
+    let tempUrl = null;
+    try {
+      if (currentAsset.invoiceImage.startsWith('data:')) {
+        if (isPdfDocument && pdfBlobUrl) {
+          href = pdfBlobUrl;
+        } else {
+          tempUrl = URL.createObjectURL(dataUrlToBlob(currentAsset.invoiceImage));
+          href = tempUrl;
+        }
+      }
+    } catch (err) {
+      console.warn('Blob download fallback:', err);
+    }
     const a = document.createElement('a');
-    a.href = currentAsset.invoiceImage;
-    const ext = isPdfDocument ? 'pdf' : 'png';
+    a.href = href;
+    const ext = isPdfDocument ? 'pdf' : (currentAsset.invoiceImage.match(/^data:image\/(\w+)/i)?.[1] || 'png').replace('jpeg', 'jpg');
     a.download = `Bill_${currentAsset.assetNo || currentAsset.sr || 'Asset'}.${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    if (tempUrl) {
+      setTimeout(() => URL.revokeObjectURL(tempUrl), 10_000);
+    }
     toast.info('Bill document downloaded');
   };
 
@@ -1672,6 +1799,41 @@ export default function AssetDetailsModal({
             gap: '1.25rem',
           }}
         >
+          {/* PENDING RECEIPT ACCEPTANCE BANNER (For Own Assigned Assets incl. Admins) */}
+          {isOwnAssignedAsset && !currentAsset.receiptAcknowledged && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                padding: '0.85rem 1.1rem',
+                borderRadius: '10px',
+                border: '1px solid rgba(251, 191, 36, 0.45)',
+                backgroundColor: 'rgba(251, 191, 36, 0.1)',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <span style={{ fontSize: '0.86rem', fontWeight: 700, color: '#d97706' }}>
+                  Pending Receipt Acceptance
+                </span>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  This asset is assigned to you ({currentAsset.userName}) and is awaiting your receipt confirmation.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleAcknowledgeReceipt}
+                disabled={acknowledgingReceipt}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
+              >
+                <CheckCircle2 size={15} />
+                <span>{acknowledgingReceipt ? 'Accepting...' : 'Accept & Acknowledge Asset'}</span>
+              </button>
+            </div>
+          )}
           {/* ============================================================== */}
           {/* PHOTOS (localpic) & TCO LIFECYCLE PANEL                        */}
           {/* ============================================================== */}
@@ -2808,7 +2970,7 @@ export default function AssetDetailsModal({
                             <div style={{ padding: '2.5rem 1.5rem', textAlign: 'center' }}>
                               <FileText size={44} color="var(--primary)" style={{ margin: '0 auto 0.5rem' }} />
                               <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
-                                PDF Invoice Document Attached
+                                {renderingPdf ? 'Rendering PDF preview…' : 'PDF Invoice Document Attached'}
                               </div>
                               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
                                 Click to view PDF in full screen lightbox, print, or download
@@ -3116,7 +3278,9 @@ export default function AssetDetailsModal({
                           ) : (
                             <div style={{ padding: '2rem', textAlign: 'center' }}>
                               <FileText size={36} color="var(--primary)" style={{ margin: '0 auto 0.5rem' }} />
-                              <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>PDF Invoice Document Attached</div>
+                              <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                                {renderingPdf ? 'Rendering PDF preview…' : 'PDF Invoice Document Attached'}
+                              </div>
                               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Click to view full screen, print, or download</div>
                             </div>
                           )
@@ -4044,6 +4208,18 @@ export default function AssetDetailsModal({
                     </button>
                   </>
                 )}
+                {isPdfDocument && (
+                  <button
+                    type="button"
+                    onClick={() => openAttachmentDocument(currentAsset.invoiceImage)}
+                    className="btn btn-outline btn-xs"
+                    title="Open PDF in New Browser Tab"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <ExternalLink size={13} />
+                    <span>Open Tab</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadBill}
@@ -4089,11 +4265,34 @@ export default function AssetDetailsModal({
               }}
             >
               {isPdfDocument ? (
-                <iframe
-                  src={currentAsset.invoiceImage}
-                  title="Bill PDF"
-                  style={{ width: '100%', height: '580px', border: 'none', borderRadius: 'var(--radius-md)' }}
-                />
+                pdfBlobUrl ? (
+                  <iframe
+                    src={pdfBlobUrl}
+                    title="Bill PDF"
+                    style={{ width: '100%', height: '72vh', minHeight: '520px', border: 'none', borderRadius: 'var(--radius-md)', backgroundColor: '#ffffff' }}
+                  />
+                ) : pdfPreviewImage ? (
+                  <img
+                    src={pdfPreviewImage}
+                    alt="PDF Invoice Page 1"
+                    style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 'var(--radius-md)', backgroundColor: '#ffffff' }}
+                  />
+                ) : (
+                  <div style={{ textAlign: 'center', color: '#e2e8f0', padding: '2rem' }}>
+                    <FileText size={44} style={{ margin: '0 auto 0.75rem', opacity: 0.85 }} />
+                    <div style={{ fontWeight: 700, marginBottom: '0.35rem' }}>
+                      {renderingPdf ? 'Preparing PDF bill preview…' : 'PDF preview unavailable inline'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openAttachmentDocument(currentAsset.invoiceImage)}
+                      className="btn btn-primary btn-sm"
+                      style={{ marginTop: '0.5rem' }}
+                    >
+                      <ExternalLink size={14} /> Open PDF in New Tab
+                    </button>
+                  </div>
+                )
               ) : (
                 <div style={{ overflow: 'auto', maxWidth: '100%', maxHeight: '100%', textAlign: 'center' }}>
                   <img

@@ -19,12 +19,13 @@ import LoadingSpinner from '../common/LoadingAnimation';
 import { useAuth } from '../../context/AuthContext';
 import { isComputingDevice } from '../../constants/specifications';
 
-export default function EmployeeSelfService({ onRefresh }) {
-  const { user } = useAuth();
+export default function EmployeeSelfService({ employees = [], onRefresh }) {
+  const { user, isUserOnly } = useAuth();
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [myAssets, setMyAssets] = useState([]);
   const [commonAssets, setCommonAssets] = useState([]);
+  const [pendingIssuedAssets, setPendingIssuedAssets] = useState([]);
   const [assetScopeTab, setAssetScopeTab] = useState('personal');
   const [commonDeptFilter, setCommonDeptFilter] = useState('All');
   const [pendingTransfers, setPendingTransfers] = useState([]);
@@ -75,12 +76,14 @@ export default function EmployeeSelfService({ onRefresh }) {
   const fetchMyAssets = async () => {
     setLoading(true);
     try {
-      const [allAssetsRes, transfersRes] = await Promise.all([
+      const [allAssetsRes, transfersRes, empsRes] = await Promise.all([
         api.getAssets(),
         api.getTransfers(),
+        employees && employees.length > 0 ? Promise.resolve({ data: employees }) : api.getEmployees().catch(() => ({ data: [] })),
       ]);
       const assetsList = allAssetsRes?.data || allAssetsRes || [];
       const transfersList = transfersRes?.data || transfersRes || [];
+      const employeesList = empsRes?.data || empsRes || [];
 
       const cleanVal = (v) => {
         const s = String(v || '').trim().toLowerCase();
@@ -90,58 +93,112 @@ export default function EmployeeSelfService({ onRefresh }) {
       const userEmpId = cleanVal(user?.employeeId || user?.empCode);
       const userName = cleanVal(user?.name);
 
-      const hodDepts = Array.isArray(user?.hodDepartments) ? user.hodDepartments : [];
-      const hodSlotIds = new Set(hodDepts.map((h) => String(h.hodAccountEmployeeId || '')));
-      const hodSlotCodes = new Set(hodDepts.map((h) => cleanVal(h.hodAccountCode)));
-      const hodSlotNames = new Set(hodDepts.map((h) => cleanVal(h.hodAccountName)));
-
-      // Split personal vs department common assets
-      const personalList = [];
-      const commonList = [];
-      assetsList.forEach((a) => {
-        const aMail = cleanVal(a.mailId);
-        const aCode = cleanVal(a.empCode);
-        const aUser = cleanVal(a.userName);
-        const aEmpId = a.assignedEmployeeId ? String(a.assignedEmployeeId) : '';
-        const isCommon =
-          Boolean(a.isDepartmentCommonAsset) ||
-          (aEmpId && hodSlotIds.has(aEmpId)) ||
-          (aCode && hodSlotCodes.has(aCode)) ||
-          (aUser && hodSlotNames.has(aUser));
-        if (isCommon) {
-          commonList.push(a);
-        } else if (
-          (userEmail && aMail === userEmail) ||
-          (userEmpId && aCode === userEmpId) ||
-          (userName && aUser === userName)
-        ) {
-          personalList.push(a);
-        }
+      // Resolve the logged-in user's matching Employee record so assignedEmployeeId links
+      // work even when User.employeeId is null (e.g. legacy or Admin accounts).
+      const matchedEmployee = employeesList.find((emp) => {
+        if (!emp || emp.isHodAccount) return false;
+        const eId = String(emp._id || emp.id || '');
+        const eCode = cleanVal(emp.employeeId || emp.empCode);
+        const eMail = cleanVal(emp.email);
+        const eName = cleanVal(emp.name);
+        return (
+          (user?.employeeId && (eId === String(user.employeeId) || eCode === userEmpId)) ||
+          (userEmail && eMail === userEmail) ||
+          (userName && eName === userName)
+        );
       });
 
-      // Match active incoming transfers targeted to this user or their HOD slots
+      const myEmpDocIds = new Set(
+        [user?.employeeId, matchedEmployee?._id, matchedEmployee?.id].filter(Boolean).map(String)
+      );
+      const myEmpCodes = new Set(
+        [userEmpId, cleanVal(matchedEmployee?.employeeId), cleanVal(matchedEmployee?.empCode)].filter(Boolean)
+      );
+      const myEmails = new Set([userEmail, cleanVal(matchedEmployee?.email)].filter(Boolean));
+      const myNames = new Set([userName, cleanVal(matchedEmployee?.name)].filter(Boolean));
+
+      const hodDepts = Array.isArray(user?.hodDepartments) ? user.hodDepartments : [];
+      const hodSlotIds = new Set(hodDepts.map((h) => String(h.hodAccountEmployeeId || '')).filter(Boolean));
+      const hodSlotCodes = new Set(hodDepts.map((h) => cleanVal(h.hodAccountCode)).filter(Boolean));
+      const hodSlotNames = new Set(hodDepts.map((h) => cleanVal(h.hodAccountName)).filter(Boolean));
+
       const activeStatuses = ['Pending', 'Approved', 'Handover Pending', 'Acknowledgement Pending'];
       const matchingTransfers = transfersList.filter((t) => {
         if (!activeStatuses.includes(t.status)) return false;
         const toMail = cleanVal(t.toEmail);
         const toCode = cleanVal(t.toEmpCode);
-        const toId = cleanVal(t.toEmployeeId);
+        const toId = String(t.toEmployeeId || '');
+        const toIdClean = cleanVal(t.toEmployeeId);
         const toName = cleanVal(t.toEmployeeName);
         const isHodTransfer =
-          Boolean(t.isDepartmentCommonTransfer) ||
-          (t.toEmployeeId && hodSlotIds.has(String(t.toEmployeeId))) ||
+          (isUserOnly && Boolean(t.isDepartmentCommonTransfer)) ||
+          (toId && hodSlotIds.has(toId)) ||
           (toCode && hodSlotCodes.has(toCode)) ||
-          (toId && hodSlotCodes.has(toId)) ||
+          (toIdClean && hodSlotCodes.has(toIdClean)) ||
           (toName && hodSlotNames.has(toName));
+
         if (isHodTransfer) return true;
-        if (userEmail && toMail === userEmail) return true;
-        if (userEmpId && (toCode === userEmpId || toId === userEmpId)) return true;
-        if (userName && toName === userName) return true;
-        return false;
+        return (
+          (toMail && myEmails.has(toMail)) ||
+          (toId && myEmpDocIds.has(toId)) ||
+          (toCode && myEmpCodes.has(toCode)) ||
+          (toIdClean && myEmpCodes.has(toIdClean)) ||
+          (toName && myNames.has(toName))
+        );
+      });
+
+      const matchingTransferAssetIds = new Set(matchingTransfers.map((t) => String(t.assetId || '')));
+      const matchingTransferAssetTags = new Set(
+        matchingTransfers.map((t) => cleanVal(t.assetTag)).filter(Boolean)
+      );
+
+      // Split accepted assets vs newly issued assets awaiting acceptance
+      const personalList = [];
+      const commonList = [];
+      const pendingIssued = [];
+      assetsList.forEach((a) => {
+        const aMail = cleanVal(a.mailId);
+        const aCode = cleanVal(a.empCode);
+        const aUser = cleanVal(a.userName);
+        const aEmpId = a.assignedEmployeeId ? String(a.assignedEmployeeId) : '';
+        const matchesMyHodSlot =
+          (aEmpId && hodSlotIds.has(aEmpId)) ||
+          (aCode && hodSlotCodes.has(aCode)) ||
+          (aUser && hodSlotNames.has(aUser));
+        // Only trust backend's isDepartmentCommonAsset flag for regular User accounts
+        // (for Admin/Super Admin, GET /api/assets tags ALL company-wide common assets).
+        const isCommon = matchesMyHodSlot || (isUserOnly && Boolean(a.isDepartmentCommonAsset));
+        const isPersonal =
+          !Boolean(a.isDepartmentCommonAsset) &&
+          !isCommon &&
+          ((aMail && myEmails.has(aMail)) ||
+            (aCode && myEmpCodes.has(aCode)) ||
+            (aEmpId && myEmpDocIds.has(aEmpId)) ||
+            (aUser && myNames.has(aUser)));
+
+        if (!isCommon && !isPersonal) return;
+
+        const isCoveredByTransfer =
+          matchingTransferAssetIds.has(String(a._id || a.id || '')) ||
+          (a.assetNo && matchingTransferAssetTags.has(cleanVal(a.assetNo)));
+
+        if (!a.receiptAcknowledged) {
+          if (!isCoveredByTransfer) {
+            pendingIssued.push({ ...a, _targetScope: isCommon ? 'common' : 'personal' });
+          }
+          return;
+        }
+
+        if (isCommon) {
+          commonList.push(a);
+        } else {
+          personalList.push(a);
+        }
       });
 
       setMyAssets(personalList);
       setCommonAssets(commonList);
+      setPendingIssuedAssets(pendingIssued);
       setPendingTransfers(matchingTransfers);
     } catch (err) {
       toast.error('Could not load assigned assets: ' + err.message);
@@ -183,14 +240,17 @@ export default function EmployeeSelfService({ onRefresh }) {
         notes: `Acknowledged by ${user?.name || 'Employee'} on ${new Date().toLocaleDateString('en-GB')}`,
         actorName: user?.name || 'Employee',
       });
-      const markAck = (prev) =>
-        prev.map((a) =>
-          a._id === asset._id
-            ? { ...a, receiptAcknowledged: true, receiptAcknowledgedAt: new Date().toISOString() }
-            : a
-        );
-      setMyAssets(markAck);
-      setCommonAssets(markAck);
+      const acceptedAsset = {
+        ...asset,
+        receiptAcknowledged: true,
+        receiptAcknowledgedAt: new Date().toISOString(),
+      };
+      setPendingIssuedAssets((prev) => prev.filter((a) => a._id !== asset._id));
+      if (asset._targetScope === 'common') {
+        setCommonAssets((prev) => (prev.some((a) => a._id === asset._id) ? prev.map((a) => (a._id === asset._id ? acceptedAsset : a)) : [acceptedAsset, ...prev]));
+      } else {
+        setMyAssets((prev) => (prev.some((a) => a._id === asset._id) ? prev.map((a) => (a._id === asset._id ? acceptedAsset : a)) : [acceptedAsset, ...prev]));
+      }
       setPendingTransfers((prev) =>
         prev.filter(
           (t) =>
@@ -201,7 +261,7 @@ export default function EmployeeSelfService({ onRefresh }) {
       if (res?.alreadyAcknowledged) {
         toast.info(`Asset ${asset.assetNo} receipt is already confirmed.`);
       } else {
-        toast.success(`Asset ${asset.assetNo} acknowledged successfully!`, 'Receipt Confirmed');
+        toast.success(`Asset ${asset.assetNo} accepted and added to your assets!`, 'Asset Added');
       }
       fetchMyAssets();
       if (onRefresh) onRefresh();
@@ -435,6 +495,123 @@ export default function EmployeeSelfService({ onRefresh }) {
                   >
                     <CheckCircle2 size={16} />
                     {isAcknowledging ? 'Accepting...' : 'Accept Transfer & Confirm Custody'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Pending Newly Issued Assets Awaiting Acceptance */}
+      {pendingIssuedAssets.length > 0 && (
+        <div style={{ marginBottom: '2rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <AlertTriangle size={18} color="#2563eb" />
+            <h2 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--primary)', margin: 0 }}>
+              New Issued Assets Awaiting Your Acceptance ({pendingIssuedAssets.length})
+            </h2>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '1rem' }}>
+            {pendingIssuedAssets.map((asset) => {
+              const isAccepting = acknowledgingAssetId === asset._id;
+              return (
+                <div
+                  key={asset._id}
+                  className="card"
+                  style={{
+                    padding: '1.25rem',
+                    backgroundColor: 'rgba(59, 130, 246, 0.04)',
+                    borderColor: 'rgba(59, 130, 246, 0.35)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        {asset.deviceType?.toLowerCase().includes('laptop') ? (
+                          <Laptop size={18} color="var(--primary)" />
+                        ) : (
+                          <Monitor size={18} color="var(--primary)" />
+                        )}
+                        <div>
+                          <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '0.95rem' }}>
+                            {asset.make} {asset.model}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            {asset.deviceType || asset.category || 'Hardware'}
+                            {asset._targetScope === 'common' ? ' • Department Common Asset' : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          backgroundColor: 'var(--primary-light)',
+                          color: 'var(--primary)',
+                          padding: '0.2rem 0.5rem',
+                          borderRadius: 'var(--radius-xs)',
+                        }}
+                      >
+                        {asset.assetNo || asset.sr || 'AST-N/A'}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        padding: '0.75rem',
+                        backgroundColor: 'var(--bg-surface-raised)',
+                        border: '1px solid var(--border-default)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '0.78rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.35rem',
+                        marginTop: '0.65rem',
+                      }}
+                    >
+                      <div>
+                        <span style={{ color: 'var(--text-faint)' }}>Serial Number: </span>
+                        <span className="font-mono" style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                          {asset.sr || 'N/A'}
+                        </span>
+                      </div>
+                      <div>
+                        <span style={{ color: 'var(--text-faint)' }}>Department: </span>
+                        <span style={{ color: 'var(--text-secondary)' }}>{asset.department || 'N/A'}</span>
+                      </div>
+                      <div>
+                        <span style={{ color: 'var(--text-faint)' }}>Status: </span>
+                        <span style={{ color: 'var(--status-pending-text)', fontWeight: 600 }}>
+                          Pending your acceptance — will be added to your assets once accepted
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isAccepting}
+                    onClick={() => handleAcknowledge(asset)}
+                    className="btn btn-primary btn-sm"
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.4rem',
+                      backgroundColor: '#16a34a',
+                      borderColor: '#16a34a',
+                    }}
+                  >
+                    <CheckCircle2 size={16} />
+                    {isAccepting ? 'Accepting...' : asset._targetScope === 'common' ? 'Accept & Add to Common Assets' : 'Accept & Add to My Assets'}
                   </button>
                 </div>
               );

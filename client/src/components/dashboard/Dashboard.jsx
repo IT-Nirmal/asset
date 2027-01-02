@@ -23,8 +23,6 @@ import {
   UserPlus,
   FileSpreadsheet,
   ArrowRightLeft,
-  ShieldCheck,
-  LayoutGrid,
   RefreshCw,
   ChevronLeft,
   ChevronRight,
@@ -39,7 +37,7 @@ import EmployeeProfileModal from '../organization/EmployeeProfileModal';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import UserDashboard from './UserDashboard';
-import SuperAdminDashboard from './SuperAdminDashboard';
+import PlantComparisonPanel from './PlantComparisonPanel';
 
 const LIFECYCLE_SEGMENTS = [
   { key: 'assigned', label: 'Assigned / In Use', color: '#2563eb' },
@@ -81,8 +79,7 @@ export default function Dashboard({
   onRetire,
   onDelete,
 }) {
-  const { user, isSuperAdmin, isUserOnly, canViewAuditLogs } = useAuth();
-  const [adminViewMode, setAdminViewMode] = useState('governance');
+  const { user, isUserOnly, canViewAuditLogs } = useAuth();
   const [distTab, setDistTab] = useState('category'); // 'category' | 'department' | 'location' | 'compliance'
   const [hoveredSlice, setHoveredSlice] = useState(null);
   const [ledgerMode, setLedgerMode] = useState('users'); // 'users' | 'assets'
@@ -338,45 +335,6 @@ export default function Dashboard({
     return <UserDashboard onNavigate={onNavigate} onRefresh={onRefresh} />;
   }
 
-  // Role 3: SUPER ADMIN Mode Switcher + Governance view
-  const renderSuperAdminSwitcher = () => {
-    if (!isSuperAdmin) return null;
-    return (
-      <div className="dash-segmented" role="tablist" aria-label="Super Admin Dashboard Mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={adminViewMode === 'governance'}
-          className={`dash-segmented-btn ${adminViewMode === 'governance' ? 'active-primary' : ''}`}
-          onClick={() => setAdminViewMode('governance')}
-        >
-          <ShieldCheck size={14} />
-          <span>Governance & Audit</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={adminViewMode === 'operations'}
-          className={`dash-segmented-btn ${adminViewMode === 'operations' ? 'active-primary' : ''}`}
-          onClick={() => setAdminViewMode('operations')}
-        >
-          <LayoutGrid size={14} />
-          <span>Fleet Operations</span>
-        </button>
-      </div>
-    );
-  };
-
-  if (isSuperAdmin && adminViewMode === 'governance') {
-    return (
-      <SuperAdminDashboard
-        stats={stats}
-        onNavigate={onNavigate}
-        modeSwitcher={renderSuperAdminSwitcher()}
-      />
-    );
-  }
-
   const activeDistItems =
     distTab === 'category'
       ? fleetMetrics.categories
@@ -429,8 +387,6 @@ export default function Dashboard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          {renderSuperAdminSwitcher()}
-
           <button
             type="button"
             onClick={handleManualRefresh}
@@ -460,6 +416,9 @@ export default function Dashboard({
           </button>
         </div>
       </div>
+
+      {/* Live Multi-Plant Comparison (Super Admin — All Plants view) */}
+      <PlantComparisonPanel />
 
       {/* 2. DYNAMIC ACTIONABLE ATTENTION STRIP (ONLY SHOWN WHEN REAL ALERTS EXIST) */}
       {hasAttentionAlert && (

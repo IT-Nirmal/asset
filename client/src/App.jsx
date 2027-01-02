@@ -352,7 +352,7 @@ function ITAMApp() {
         (a.pcGroup || '').toUpperCase() === 'CCTV' ||
         (a.hostName || '').toLowerCase().includes('cctv') ||
         (a.userName || '').toLowerCase().includes('cctv') ||
-        ['IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV'].some((t) =>
+        ['CCTV IP Camera', 'CCTV HD Camera', 'IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV'].some((t) =>
           (a.deviceType || '').toLowerCase().includes(t.toLowerCase())
         );
       if (isCctv) {
@@ -410,7 +410,7 @@ function ITAMApp() {
       const isPeripheral =
         (a.category || '').toLowerCase() === 'other' ||
         (a.category || '').toLowerCase() === 'other hardware' ||
-        ['mouse', 'keyboard', 'headphone', 'headset', 'earphone', 'adapter', 'charger', 'hub', 'webcam'].some((t) =>
+        ['mouse', 'keyboard', 'headphone', 'headset', 'earphone', 'hdd', 'ssd', 'adapter', 'charger', 'hub', 'webcam', 'drive'].some((t) =>
           (a.deviceType || '').toLowerCase().includes(t)
         );
       if (isPeripheral) {
@@ -637,6 +637,10 @@ function ITAMApp() {
       {/* INWARD & PROCUREMENT REGISTER */}
       {(activePage === 'inward-register' || activePage === 'procurement-all') && (
         <InwardRegister
+          onViewAsset={(asset) => {
+            setSelectedAssetForDetails(asset);
+            setDetailsInitialTab('overview');
+          }}
           onNavigateToInventory={() => setActivePage('inventory-all')}
           onAssetCreated={() => loadData()}
           onRefresh={loadData}
@@ -867,7 +871,7 @@ function ITAMApp() {
 
       {/* EMPLOYEE SELF SERVICE DESK */}
       {activePage === 'employee-self-service' && (
-        <EmployeeSelfService onRefresh={loadData} />
+        <EmployeeSelfService employees={employees} onRefresh={loadData} />
       )}
 
       {activePage === 'org-departments' && (

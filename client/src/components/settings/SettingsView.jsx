@@ -33,9 +33,6 @@ export default function SettingsView({ onRefreshMaster }) {
   ]);
 
   const [departments, setDepartments] = useState([
-    { name: 'Vitromed Baisgodam 3rd Floor', code: 'V3F' },
-    { name: 'Vitromed Baisgodam 2nd Floor', code: 'V2F' },
-    { name: 'Vitromed Baisgodam 1st Floor', code: 'V1F' },
     { name: 'Accounts', code: 'ACC' },
     { name: 'Production', code: 'PROD' },
     { name: 'Quality Lab', code: 'QC' },

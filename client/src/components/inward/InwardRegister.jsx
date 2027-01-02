@@ -594,6 +594,8 @@ export default function InwardRegister({
           onViewAsset={onViewAsset}
           onRefresh={() => {
             loadInwards();
+            if (onAssetCreated) onAssetCreated();
+            if (onRefresh) onRefresh();
             api.getInwardById(selectedInwardForDetail._id).then((res) => {
               if (res?.data) setSelectedInwardForDetail(res.data);
             }).catch(() => {});

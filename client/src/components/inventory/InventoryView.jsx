@@ -190,6 +190,9 @@ export default function InventoryView({
         const sr = (asset.sr || '').toLowerCase();
         const make = (asset.make || '').toLowerCase();
         const model = (asset.model || '').toLowerCase();
+        const deviceType = (asset.deviceType || '').toLowerCase();
+        const category = (asset.category || '').toLowerCase();
+        const inwardNo = (asset.inwardNumber || '').toLowerCase();
         const user = (asset.userName || '').toLowerCase();
         const empCode = (asset.empCode || '').toLowerCase();
         const ip = (asset.ipAddress || '').toLowerCase();
@@ -200,6 +203,9 @@ export default function InventoryView({
           !sr.includes(q) &&
           !make.includes(q) &&
           !model.includes(q) &&
+          !deviceType.includes(q) &&
+          !category.includes(q) &&
+          !inwardNo.includes(q) &&
           !user.includes(q) &&
           !empCode.includes(q) &&
           !ip.includes(q) &&

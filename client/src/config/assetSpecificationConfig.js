@@ -87,8 +87,8 @@ export const DEVICE_TYPES_BY_CATEGORY = {
     'Other',
   ],
   'CCTV & Surveillance': [
-    'IP Camera',
-    'CCTV Camera',
+    'CCTV IP Camera',
+    'CCTV HD Camera',
     'NVR',
     'DVR',
     'PoE Switch',
@@ -114,6 +114,8 @@ export const DEVICE_TYPES_BY_CATEGORY = {
     'Mouse',
     'Keyboard',
     'Headphone',
+    'HDD',
+    'SSD',
     'Power Adapter / Charger',
     'Display / Video Adapter',
     'USB-C Hub / Multiport Adapter',
@@ -379,7 +381,7 @@ export const SPECIFICATION_CONFIG = {
   ],
 
   // CCTV & Surveillance
-  'IP Camera': [
+  'CCTV IP Camera': [
     { key: 'resolution', label: 'Sensor Resolution', type: 'select', options: ['2 MP (1080p)', '4 MP (2K Quad HD)', '5 MP', '8 MP (4K UHD)'], placeholder: 'Select Resolution' },
     { key: 'formFactor', label: 'Camera Form Factor', type: 'select', options: ['Dome Camera (Indoor)', 'Bullet Camera (Outdoor IP67)', 'PTZ Speed Dome'], placeholder: 'Select Form Factor' },
     { key: 'lens', label: 'Focal Length / Lens', type: 'select', options: ['2.8mm Wide Angle', '3.6mm Standard', '4mm', '2.8-12mm Motorized Varifocal'], placeholder: 'Select Lens' },
@@ -448,6 +450,17 @@ export const SPECIFICATION_CONFIG = {
   Headphone: [
     { key: 'connectivity', label: 'Interface / Connectivity', type: 'select', options: ['USB Wired', '3.5mm Audio Jack', 'Bluetooth Wireless', 'USB-C'], placeholder: 'Select Interface' },
     { key: 'micType', label: 'Microphone', type: 'select', options: ['Built-in Boom Mic (Noise Cancelling)', 'Inline Mic', 'No Mic'], placeholder: 'Select Mic' },
+  ],
+  HDD: [
+    { key: 'hddType', label: 'HDD Type', type: 'select', options: ['Desktop', 'Surveillance'], placeholder: 'Select HDD Type' },
+    { key: 'storageCapacity', label: 'Capacity', type: 'select', options: ['500 GB', '1 TB', '2 TB', '4 TB', '6 TB', '8 TB', '10 TB', '12 TB', '16 TB'], placeholder: 'Select Capacity' },
+    { key: 'storageInterface', label: 'Interface', type: 'select', options: ['SATA III (6 Gb/s)', 'SAS', 'USB External'], placeholder: 'Select Interface' },
+    { key: 'storageFormFactor', label: 'Form Factor / RPM', type: 'select', options: ['3.5" (7200 RPM)', '3.5" (5400 RPM)', '3.5" (5900 RPM)', '2.5" (5400 RPM)'], placeholder: 'Select Form Factor' },
+  ],
+  SSD: [
+    { key: 'storageCapacity', label: 'Capacity', type: 'select', options: ['128 GB', '256 GB', '512 GB', '1 TB', '2 TB', '4 TB'], placeholder: 'Select Capacity' },
+    { key: 'storageInterface', label: 'Interface / Form Factor', type: 'select', options: ['NVMe M.2 (PCIe Gen 3/4)', '2.5" SATA III SSD', 'M.2 SATA SSD', 'External USB-C SSD'], placeholder: 'Select Interface' },
+    { key: 'deviceSpecs', label: 'Specs / Speed / Notes', type: 'text', placeholder: 'e.g. PCIe Gen 4, 3500 MB/s Read' },
   ],
 };
 

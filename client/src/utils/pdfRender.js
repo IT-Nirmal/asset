@@ -13,9 +13,21 @@ if (typeof window !== 'undefined' && pdfjsLib) {
  * Converts a base64 Data URL to a Blob
  */
 export function dataUrlToBlob(dataUrl) {
-  const parts = dataUrl.split(';base64,');
-  const contentType = parts[0].split(':')[1] || 'application/octet-stream';
-  const raw = window.atob(parts[1]);
+  if (!dataUrl || typeof dataUrl !== 'string') {
+    throw new Error('Invalid data URL');
+  }
+  const base64Marker = ';base64,';
+  const markerIdx = dataUrl.indexOf(base64Marker);
+  if (markerIdx === -1) {
+    // Fallback for non-base64 data URLs
+    const commaIdx = dataUrl.indexOf(',');
+    const header = commaIdx !== -1 ? dataUrl.slice(5, commaIdx) : 'application/octet-stream';
+    const body = commaIdx !== -1 ? decodeURIComponent(dataUrl.slice(commaIdx + 1)) : '';
+    return new Blob([body], { type: header || 'application/octet-stream' });
+  }
+  const contentType = dataUrl.slice(5, markerIdx).split(';')[0] || 'application/octet-stream';
+  const cleanBase64 = dataUrl.slice(markerIdx + base64Marker.length).replace(/\s+/g, '');
+  const raw = window.atob(cleanBase64);
   const rawLength = raw.length;
   const uInt8Array = new Uint8Array(rawLength);
   for (let i = 0; i < rawLength; ++i) {
@@ -29,11 +41,13 @@ export function dataUrlToBlob(dataUrl) {
  * for crisp embedded display and printing.
  */
 export async function renderPdfToImageDataUrl(pdfDataUrl, scale = 2) {
-  if (!pdfDataUrl || !pdfDataUrl.startsWith('data:application/pdf')) {
+  if (!pdfDataUrl || !/^data:application\/(x-)?pdf/i.test(pdfDataUrl)) {
     return null;
   }
   try {
-    const base64Data = pdfDataUrl.split(',')[1];
+    const commaIdx = pdfDataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const base64Data = pdfDataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
     if (!base64Data) return null;
     const binaryStr = window.atob(base64Data);
     const len = binaryStr.length;
@@ -76,10 +90,11 @@ export function printBillDirectly(invoiceUrl, asset = {}) {
   const title = `Bill - ${asset.make || ''} ${asset.model || ''} (${asset.assetNo || asset.sr || 'Asset'})`;
 
   // 1. If it's a PDF:
-  if (invoiceUrl.startsWith('data:application/pdf') || invoiceUrl.endsWith('.pdf')) {
+  if (/^data:application\/(x-)?pdf/i.test(invoiceUrl) || /\.pdf(\?|$)/i.test(invoiceUrl)) {
     try {
-      const blob = dataUrlToBlob(invoiceUrl);
-      const blobUrl = URL.createObjectURL(blob);
+      const blobUrl = invoiceUrl.startsWith('data:')
+        ? URL.createObjectURL(dataUrlToBlob(invoiceUrl))
+        : invoiceUrl;
       const printWin = window.open(blobUrl, '_blank');
       if (printWin) {
         printWin.focus();
@@ -100,6 +115,9 @@ export function printBillDirectly(invoiceUrl, asset = {}) {
             iframe.contentWindow?.print();
           }, 600);
         };
+      }
+      if (invoiceUrl.startsWith('data:')) {
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
       }
     } catch (e) {
       console.error('Error opening PDF print window:', e);

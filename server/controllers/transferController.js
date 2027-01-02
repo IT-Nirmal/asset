@@ -2,7 +2,6 @@ import {
   Asset,
   Employee,
   Maintenance,
-  Notification,
   Transfer,
 } from '../models/Asset.js';
 import { recordAuditLog } from '../utils/auditService.js';
@@ -20,6 +19,7 @@ import {
   sendCrossSiteDenied,
   getSiteDocPrefix,
 } from '../utils/siteScope.js';
+import { createAssetIssuedNotification } from '../utils/notificationHelpers.js';
 
 const cleanMatchValue = (val) => {
   const s = String(val || '').trim();
@@ -355,15 +355,15 @@ export const createTransfer = async (req, res) => {
       details: `Created transfer ${transferId} for ${asset.make} ${asset.model} from ${asset.userName} to ${targetEmpName}`,
     });
 
-    await Notification.create({
+    await createAssetIssuedNotification({
       site: targetSite,
       title: 'Asset Transfer Requested',
       message: `Transfer ${transferId} initiated for ${asset.make} ${asset.model} to ${targetEmpName}.`,
-      type: 'assignment',
       link: 'asset-transfer',
-      recipientEmployeeId: destEmp ? String(destEmp._id || destEmp.id) : null,
-      recipientEmpCode: targetEmpCode || null,
-      recipientEmail: targetEmail && !isNAOrDummy(targetEmail) ? targetEmail.trim().toLowerCase() : null,
+      employee: destEmp,
+      empCode: targetEmpCode || '',
+      email: targetEmail || '',
+      userName: targetEmpName,
       department: targetDept || asset.department || null,
     });
 
@@ -683,16 +683,15 @@ export const acknowledgeTransfer = async (req, res) => {
       details: `Transfer ${transfer.transferId} finalized: ${oldUserName} -> ${transfer.toEmployeeName}`,
     });
 
-    await Notification.create({
+    await createAssetIssuedNotification({
       site: transfer.site || asset.site || DEFAULT_SITE,
       title: 'Asset Transfer Completed',
       message: `Asset ${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) successfully transferred to ${transfer.toEmployeeName}.`,
-      type: 'assignment',
       link: 'asset-transfer',
-      recipientEmployeeId: destEmp ? String(destEmp._id || destEmp.id) : null,
-      recipientEmpCode: transfer.toEmpCode || (destEmp ? destEmp.employeeId : null) || null,
-      recipientEmail: resolvedRecipientEmail && !isNAOrDummy(resolvedRecipientEmail) ? resolvedRecipientEmail.trim().toLowerCase() : null,
-      recipientRole: 'Admin',
+      employee: destEmp,
+      empCode: transfer.toEmpCode || (destEmp ? destEmp.employeeId : '') || '',
+      email: resolvedRecipientEmail || '',
+      userName: transfer.toEmployeeName,
       department: asset.department || transfer.toDepartment || null,
     });
 

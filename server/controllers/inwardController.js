@@ -19,6 +19,31 @@ import {
 // INWARDCONTROLLER
 // ==========================================
 
+const normalizeInwardAssetCategory = (rawCategory = '', deviceType = '') => {
+  const raw = String(rawCategory || '').trim().toLowerCase();
+  const validCategories = ['computing', 'servers', 'network', 'cctv', 'printers', 'displays', 'mobile', 'power', 'other'];
+  if (validCategories.includes(raw)) return raw;
+  if (raw.includes('server')) return 'servers';
+  if (raw.includes('network') || raw.includes('switch') || raw.includes('router')) return 'network';
+  if (raw.includes('cctv') || raw.includes('surveillance')) return 'cctv';
+  if (raw.includes('printer') || raw.includes('imaging')) return 'printers';
+  if (raw.includes('monitor') || raw.includes('display')) return 'displays';
+  if (raw.includes('mobile') || raw.includes('handheld')) return 'mobile';
+  if (raw.includes('power') || raw.includes('ups')) return 'power';
+  if (raw.includes('comput') || raw.includes('laptop') || raw.includes('desktop')) return 'computing';
+
+  const t = String(deviceType || '').toLowerCase();
+  if (t.includes('server') || t.includes('nas')) return 'servers';
+  if (t.includes('cctv') || t.includes('camera') || t.includes('nvr') || t.includes('dvr')) return 'cctv';
+  if (t.includes('switch') || t.includes('router') || t.includes('firewall') || t.includes('access point')) return 'network';
+  if (t.includes('printer') || t.includes('scanner') || t.includes('copier') || t.includes('mfp')) return 'printers';
+  if (t.includes('monitor') || t.includes('display') || t.includes('projector')) return 'displays';
+  if (t.includes('phone') || t.includes('tablet') || t.includes('smartphone') || t.includes('pda')) return 'mobile';
+  if (t.includes('ups') || t.includes('inverter') || t.includes('battery') || t.includes('pdu') || t.includes('stabilizer') || t.includes('biometric')) return 'power';
+  if (t.includes('laptop') || t.includes('desktop') || t.includes('workstation')) return 'computing';
+  return 'other';
+};
+
 export const getInwards = async (req, res) => {
   try {
     const { status, vendor, category, search } = req.query;
@@ -41,7 +66,9 @@ export const getInwards = async (req, res) => {
       ];
     }
 
-    const inwards = await Inward.find(applySiteScope(query, req)).sort({ receivedDate: -1, createdAt: -1 });
+    const inwards = await Inward.find(applySiteScope(query, req))
+      .populate('createdAssets')
+      .sort({ receivedDate: -1, createdAt: -1 });
     res.status(200).json({ success: true, data: inwards });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -166,13 +193,32 @@ export const verifyInward = async (req, res) => {
 export const createAssetsFromInward = async (req, res) => {
   try {
     const { id } = req.params;
-    const { assetList = [], actorName = 'IT Admin' } = req.body;
+    const {
+      assetList = [],
+      customSerials = [],
+      condition = 'Good',
+      department: bodyDepartment,
+      actorName = 'IT Admin',
+    } = req.body;
 
     const inward = await Inward.findById(id);
     if (!inward || !canAccessSiteRecord(inward, req)) return sendCrossSiteDenied(res, 'Inward entry');
     const targetSite = inward.site || DEFAULT_SITE;
 
+    // Accept both structured `assetList` and simple `customSerials` sent by InwardDetailModal
+    let normalizedAssetList = Array.isArray(assetList) && assetList.length > 0 ? assetList : [];
+    if (normalizedAssetList.length === 0) {
+      const qty = Math.max(1, Number(inward.quantity) || 1);
+      const serials = Array.isArray(customSerials) ? customSerials : [];
+      normalizedAssetList = Array.from({ length: Math.max(qty, serials.length) }).map((_, idx) => ({
+        serialNumber: String(serials[idx] || '').trim(),
+        condition,
+        department: bodyDepartment || inward.department || 'IT',
+      }));
+    }
+
     const createdAssets = [];
+    const linkedExistingAssets = [];
     const highestSnDoc = await Asset.findOne({ site: targetSite }).sort({ sn: -1 });
     let nextSn = (highestSnDoc?.sn || 0) + 1;
     const existingAssetsForTags = await Asset.find({ site: targetSite }, { assetNo: 1, department: 1 }).lean();
@@ -188,16 +234,43 @@ export const createAssetsFromInward = async (req, res) => {
       inward.documents?.[0];
     const invoiceImageUrl = invoiceAttachment?.fileUrl || '';
 
-    for (const item of assetList) {
-      const serial = (item.serialNumber || item.sr || `SR-${Math.floor(100000 + Math.random() * 900000)}`).trim();
-      const existingAsset = await Asset.findOne({ sr: serial });
-      if (existingAsset) {
-        continue;
-      }
-
+    for (const item of normalizedAssetList) {
       const assetDeviceType = item.deviceType || inward.deviceType || 'Laptop';
       const assetCategory = item.category || inward.category || 'computing';
       const assetDept = item.department || inward.department || 'IT';
+      const rawSerial = String(item.serialNumber || item.sr || '').trim();
+      const serial = rawSerial || `SR-${Math.floor(100000 + Math.random() * 900000)}`;
+      const existingAsset = await Asset.findOne({ sr: serial });
+      if (existingAsset) {
+        // Backfill missing procurement fields from this Inward Register entry and link them
+        const backfill = {};
+        if (!existingAsset.inwardNumber && inward.inwardNumber) backfill.inwardNumber = inward.inwardNumber;
+        if (!existingAsset.vendorName && inward.vendor) backfill.vendorName = inward.vendor;
+        if (!existingAsset.billNo && inward.invoiceNumber) backfill.billNo = inward.invoiceNumber;
+        if (!existingAsset.billCopyDate && inward.invoiceDate) {
+          backfill.billCopyDate = inward.invoiceDate.toISOString?.().split('T')[0] || String(inward.invoiceDate).slice(0, 10);
+        }
+        if (!existingAsset.invoiceImage && invoiceImageUrl) backfill.invoiceImage = invoiceImageUrl;
+        if (!existingAsset.po && (inward.purchaseOrderNumber || inward.poNumber)) {
+          backfill.po = inward.purchaseOrderNumber || inward.poNumber;
+        }
+        if (!existingAsset.purchaseDate && (inward.invoiceDate || inward.inwardDate)) {
+          backfill.purchaseDate = inward.invoiceDate || inward.inwardDate;
+        }
+        if (!existingAsset.deliveryDate && inward.receivedDate) {
+          backfill.deliveryDate = inward.receivedDate;
+        }
+        if (Object.keys(backfill).length > 0) {
+          await Asset.findByIdAndUpdate(existingAsset._id, { $set: backfill });
+        }
+        const existingIdStr = String(existingAsset._id || existingAsset.id);
+        if (!inward.createdAssets.some((cid) => String(cid) === existingIdStr)) {
+          inward.createdAssets.push(existingAsset._id);
+        }
+        linkedExistingAssets.push(existingAsset);
+        continue;
+      }
+
       const assetTag =
         item.assetTag ||
         generateNextDepartmentAssetTag({
@@ -210,17 +283,31 @@ export const createAssetsFromInward = async (req, res) => {
       usedAssetTags.add(assetTag.toUpperCase());
       existingAssetsForTags.push({ assetNo: assetTag, department: assetDept });
 
+      const mergedSpecs = { ...(inward.specifications || {}), ...(item.specifications || {}) };
+      const isHdd = String(assetDeviceType).toLowerCase().includes('hdd');
+      const isSsd = String(assetDeviceType).toLowerCase().includes('ssd');
+      const storageSummary = (isHdd || isSsd)
+        ? [mergedSpecs.storageCapacity, mergedSpecs.storageInterface, mergedSpecs.storageFormFactor].filter(Boolean).join(' • ')
+        : undefined;
+      const processorSummary = isHdd
+        ? (mergedSpecs.hddType ? `${mergedSpecs.hddType} HDD` : 'HDD')
+        : isSsd
+        ? 'SSD'
+        : undefined;
+
       const newAsset = await Asset.create({
         sn: nextSn++,
         site: targetSite,
         plant: inward.receivedAt || (targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed'),
         assetNo: assetTag,
         deviceType: assetDeviceType,
-        category: assetCategory,
+        category: (isHdd || isSsd) ? 'other' : normalizeInwardAssetCategory(assetCategory, assetDeviceType),
         department: assetDept,
         make: item.make || item.manufacturer || inward.manufacturer || 'Dell',
         model: item.model || inward.model || 'Standard',
         sr: serial,
+        ...(processorSummary ? { processor: processorSummary } : {}),
+        ...(storageSummary ? { storage: storageSummary } : {}),
         vendorName: inward.vendor,
         inwardNumber: inward.inwardNumber,
         billNo: inward.invoiceNumber,
@@ -230,9 +317,9 @@ export const createAssetsFromInward = async (req, res) => {
         purchaseDate: inward.invoiceDate || inward.inwardDate || new Date(),
         deliveryDate: inward.receivedDate || new Date(),
         status: 'Available',
-        workingCondition: item.condition || 'Good',
+        workingCondition: item.condition || condition || 'Good',
         remarks: `Inwarded via ${inward.inwardNumber}`,
-        specifications: { ...inward.specifications, ...item.specifications },
+        specifications: mergedSpecs,
         history: [
           {
             action: 'Inward Created',
@@ -247,6 +334,13 @@ export const createAssetsFromInward = async (req, res) => {
       inward.createdAssets.push(newAsset._id);
     }
 
+    if (createdAssets.length === 0 && linkedExistingAssets.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No assets were created from this inward entry. Please provide serial numbers or verify item details.',
+      });
+    }
+
     inward.status = 'Asset Created';
     await inward.save();
 
@@ -256,15 +350,19 @@ export const createAssetsFromInward = async (req, res) => {
       module: 'Inward',
       recordId: inward._id,
       recordIdentifier: inward.inwardNumber,
-      details: `Generated ${createdAssets.length} asset records from inward ${inward.inwardNumber}`,
+      details: `Generated ${createdAssets.length} asset record(s)${linkedExistingAssets.length ? ` and linked ${linkedExistingAssets.length} existing asset(s)` : ''} from inward ${inward.inwardNumber}`,
     });
 
     res.status(201).json({
       success: true,
       count: createdAssets.length,
+      linkedCount: linkedExistingAssets.length,
       data: createdAssets,
+      linkedAssets: linkedExistingAssets,
       inward,
-      message: `Successfully created ${createdAssets.length} new inventory asset(s)!`,
+      message: createdAssets.length > 0
+        ? `Successfully created ${createdAssets.length} new inventory asset(s)!`
+        : `Linked ${linkedExistingAssets.length} existing inventory asset(s) to ${inward.inwardNumber}.`,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

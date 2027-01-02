@@ -142,7 +142,7 @@ function mapCompany(rawCompany) {
   if (upper.includes('JAI POLY PAN')) return { plant: 'JPPL', location: 'Jai Poly Pan Pvt. Ltd.' };
   if (upper.includes('POLYMED')) return { plant: 'Polymed', location: 'Polymed Ltd.' };
   if (upper.includes('DIVYA MANPOWER')) return { plant: 'Vitromed', location: 'Divya Manpower Services' };
-  return { plant: 'Vitromed', location: 'Vitromed Healthcare' };
+  return { plant: 'Vitromed BG', location: 'Vitromed BG' };
 }
 
 function mapDepartment(rawDept) {

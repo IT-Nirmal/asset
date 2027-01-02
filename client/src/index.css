@@ -1744,8 +1744,8 @@ select.input-field {
    ========================================================================== */
 
 @keyframes afPageEnter {
-  0% { opacity: 0; transform: translateY(10px); }
-  100% { opacity: 1; transform: translateY(0); }
+  0% { opacity: 0; }
+  100% { opacity: 1; }
 }
 
 @keyframes afCardRise {
@@ -1778,15 +1778,15 @@ select.input-field {
   50% { transform: translateY(-3px); }
 }
 
-/* Page & container entry */
+/* Page & container entry — opacity only so transform never traps position: fixed modals */
 .page-container,
 .af-page-enter {
-  animation: afPageEnter 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: afPageEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 /* Staggered KPI Cards */
 .dash-kpi-grid > * {
-  animation: afCardRise 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: afCardRise 0.38s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 .dash-kpi-grid > *:nth-child(1) { animation-delay: 0.02s; }
 .dash-kpi-grid > *:nth-child(2) { animation-delay: 0.06s; }
@@ -1839,14 +1839,14 @@ select.input-field {
   animation: afBtnShimmer 0.72s ease;
 }
 
-/* Glassy Modals with Spring Pop */
+/* Glassy Modals with Spring Pop (use backwards so transform clears after entry for nested fixed modals) */
 .modal-overlay {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  animation: afModalBackdrop 0.18s ease-out both;
+  animation: afModalBackdrop 0.18s ease-out backwards;
 }
 .modal-content {
-  animation: afModalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: afModalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 /* Smooth Live Dot Pulse */
@@ -1879,7 +1879,7 @@ tbody tr:hover {
   justify-content: center;
   cursor: pointer;
   z-index: 60;
-  animation: afModalPop 0.2s ease both;
+  animation: afModalPop 0.2s ease backwards;
   transition: transform 0.18s ease, background-color 0.18s ease, color 0.18s ease;
 }
 .af-scroll-top:hover {

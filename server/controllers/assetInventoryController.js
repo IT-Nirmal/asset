@@ -8,6 +8,7 @@ import {
   Software,
   Maintenance,
   Transfer,
+  Inward,
 } from '../models/Asset.js';
 import { isDBConnected } from '../config/db.js';
 import { recordAuditLog, calculateDiff, sanitizeData } from '../utils/auditService.js';
@@ -29,8 +30,65 @@ import {
   sendCrossSiteDenied,
   getSiteDocPrefix,
 } from '../utils/siteScope.js';
+import {
+  createAssetIssuedNotification,
+  resolveNotificationRecipient,
+} from '../utils/notificationHelpers.js';
 
 export { isNAOrDummy };
+
+const ensureUniqueFallbackSerial = async (baseSr) => {
+  let candidate = String(baseSr || '').trim();
+  if (!candidate) candidate = `SR-AST-${Date.now().toString().slice(-6)}`;
+  let exists = await Asset.findOne({ sr: candidate }, { _id: 1 }).lean();
+  if (!exists) return candidate;
+  let suffix = 2;
+  while (suffix <= 500) {
+    const nextCandidate = `${candidate}-${suffix}`;
+    exists = await Asset.findOne({ sr: nextCandidate }, { _id: 1 }).lean();
+    if (!exists) return nextCandidate;
+    suffix++;
+  }
+  return `${candidate}-${Date.now().toString().slice(-6)}`;
+};
+
+const handleAssetWriteError = async (res, error, fallbackStatus = 400, serialValue = '') => {
+  const isUniqueViolation =
+    error?.code === 'P2002' || /unique constraint failed/i.test(String(error?.message || ''));
+  if (isUniqueViolation) {
+    const target = Array.isArray(error?.meta?.target)
+      ? error.meta.target
+      : String(error?.meta?.target || '');
+    const isSrConflict =
+      (Array.isArray(target) && target.includes('sr')) ||
+      String(target).includes('sr') ||
+      /\(`sr`\)|\bsr\b/i.test(String(error?.message || ''));
+    if (isSrConflict) {
+      const sr = String(serialValue || '').trim();
+      let existing = null;
+      if (sr) {
+        try {
+          existing = await Asset.findOne(
+            { sr },
+            { assetNo: 1, make: 1, model: 1, site: 1 }
+          ).lean();
+        } catch {}
+      }
+      const ownerInfo = existing
+        ? ` (already used by ${existing.assetNo || 'another asset'} — ${[existing.make, existing.model].filter(Boolean).join(' ')}, site: ${existing.site || 'unknown'})`
+        : '';
+      return res.status(409).json({
+        success: false,
+        message: `Serial Number "${sr || 'entered'}" already exists${ownerInfo}. Please enter a unique serial number or leave it as N/A to auto-generate one.`,
+      });
+    }
+    return res.status(409).json({
+      success: false,
+      message: 'A record with the same unique identifier already exists.',
+    });
+  }
+  return res.status(fallbackStatus).json({ success: false, message: error.message });
+};
 
 // ==========================================
 // ASSETINVENTORYCONTROLLER
@@ -294,6 +352,59 @@ export const createAsset = async (req, res) => {
   try {
     const targetSite = resolveWriteSite(req, req.body?.site);
     const assetData = sanitizeAssetCategoryFields({ ...req.body, site: targetSite });
+    // Normalize legacy procurement field aliases to canonical Asset schema fields
+    if (assetData.vendor !== undefined && !assetData.vendorName) assetData.vendorName = assetData.vendor;
+    if (assetData.poNumber !== undefined && !assetData.po) assetData.po = assetData.poNumber;
+    if (assetData.warranty !== undefined && !assetData.warrantyDetails) assetData.warrantyDetails = assetData.warranty;
+    if (assetData.purchaseCost !== undefined && assetData.purchasePrice === undefined) {
+      assetData.purchasePrice = Number(assetData.purchaseCost) || 0;
+    }
+    if (assetData.billDate !== undefined && !assetData.purchaseDate) {
+      assetData.purchaseDate = assetData.billDate;
+      if (!assetData.billCopyDate) assetData.billCopyDate = String(assetData.billDate).slice(0, 10);
+    }
+    delete assetData.vendor;
+    delete assetData.poNumber;
+    delete assetData.warranty;
+    delete assetData.purchaseCost;
+    delete assetData.billDate;
+
+    // Auto-fill missing procurement fields from a matching Inward Register record (by inwardNumber or invoiceNumber)
+    const inwardMatchConds = [];
+    if (assetData.inwardNumber && !isNAOrDummy(assetData.inwardNumber)) {
+      inwardMatchConds.push({ inwardNumber: { $regex: new RegExp(`^${escapeRegex(String(assetData.inwardNumber).trim())}$`, 'i') } });
+    }
+    if (assetData.billNo && !isNAOrDummy(assetData.billNo)) {
+      inwardMatchConds.push({ invoiceNumber: { $regex: new RegExp(`^${escapeRegex(String(assetData.billNo).trim())}$`, 'i') } });
+    }
+    if (inwardMatchConds.length > 0) {
+      try {
+        const matchedInward = await Inward.findOne({ site: targetSite, $or: inwardMatchConds }).sort({ createdAt: -1 });
+        if (matchedInward) {
+          if (!assetData.inwardNumber) assetData.inwardNumber = matchedInward.inwardNumber;
+          if (!assetData.vendorName && matchedInward.vendor) assetData.vendorName = matchedInward.vendor;
+          if (!assetData.po && (matchedInward.purchaseOrderNumber || matchedInward.poNumber)) {
+            assetData.po = matchedInward.purchaseOrderNumber || matchedInward.poNumber;
+          }
+          if (!assetData.billNo && matchedInward.invoiceNumber) assetData.billNo = matchedInward.invoiceNumber;
+          if (!assetData.billCopyDate && matchedInward.invoiceDate) {
+            assetData.billCopyDate = matchedInward.invoiceDate.toISOString?.().split('T')[0] || String(matchedInward.invoiceDate).slice(0, 10);
+          }
+          if (!assetData.purchaseDate && (matchedInward.invoiceDate || matchedInward.inwardDate)) {
+            assetData.purchaseDate = matchedInward.invoiceDate || matchedInward.inwardDate;
+          }
+          if (!assetData.invoiceImage) {
+            const invAtt =
+              (matchedInward.attachments || []).find((a) => a.fileType?.toLowerCase() === 'invoice' || a.fileName?.toLowerCase().includes('invoice') || a.fileName?.toLowerCase().includes('bill')) ||
+              (matchedInward.documents || []).find((d) => d.docType?.toLowerCase() === 'invoice' || d.fileType?.toLowerCase() === 'invoice' || d.fileName?.toLowerCase().includes('invoice') || d.fileName?.toLowerCase().includes('bill')) ||
+              matchedInward.attachments?.[0] ||
+              matchedInward.documents?.[0];
+            if (invAtt?.fileUrl) assetData.invoiceImage = invAtt.fileUrl;
+          }
+        }
+      } catch {}
+    }
+
     if (assetData.department) {
       assetData.department = normalizeDepartmentName(assetData.department);
     }
@@ -321,10 +432,13 @@ export const createAsset = async (req, res) => {
 
     // Auto-generate unique fallback serial number if S/N was entered as N/A, N\A, or empty
     if (isNAOrDummy(assetData.sr)) {
-      const cleanPlant = (assetData.plant || 'Vitromed').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      assetData.sr = assetData.assetNo
+      const cleanPlant = (assetData.plant || targetSite || 'Vitromed').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const baseSr = assetData.assetNo
         ? `SR-${cleanPlant}-${assetData.assetNo}`
         : `SR-${cleanPlant}-${Date.now().toString().slice(-6)}`;
+      assetData.sr = await ensureUniqueFallbackSerial(baseSr);
+    } else {
+      assetData.sr = String(assetData.sr).trim();
     }
 
     // Treat dummy N/A custodian names as Unassigned so asset is Available in stock
@@ -351,6 +465,24 @@ export const createAsset = async (req, res) => {
 
     const asset = await Asset.create(assetData);
 
+    if (
+      asset.status === 'Assigned' &&
+      !isNAOrDummy(asset.userName) &&
+      String(asset.userName).trim().toLowerCase() !== 'unassigned'
+    ) {
+      await createAssetIssuedNotification({
+        site: asset.site || targetSite,
+        title: 'Asset Issued',
+        message: `${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) issued to ${asset.userName}${asset.department ? ` (${asset.department})` : ''}.`,
+        link: 'asset-assign',
+        employeeId: asset.assignedEmployeeId || null,
+        empCode: asset.empCode || '',
+        email: asset.mailId || '',
+        userName: asset.userName,
+        department: asset.department || null,
+      });
+    }
+
     try {
       await recordAuditLog({
         req,
@@ -365,7 +497,7 @@ export const createAsset = async (req, res) => {
 
     res.status(201).json({ success: true, data: asset, message: 'Asset created successfully' });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    return handleAssetWriteError(res, error, 400, req.body?.sr);
   }
 };
 
@@ -380,6 +512,59 @@ export const updateAsset = async (req, res) => {
 
     const oldState = asset.toObject();
     const payload = sanitizeSiteInUpdatePayload(sanitizeAssetCategoryFields({ ...req.body }), req);
+    // Normalize legacy procurement field aliases to canonical Asset schema fields
+    if (payload.vendor !== undefined && payload.vendorName === undefined) payload.vendorName = payload.vendor;
+    if (payload.poNumber !== undefined && payload.po === undefined) payload.po = payload.poNumber;
+    if (payload.warranty !== undefined && payload.warrantyDetails === undefined) payload.warrantyDetails = payload.warranty;
+    if (payload.purchaseCost !== undefined && payload.purchasePrice === undefined) {
+      payload.purchasePrice = payload.purchaseCost === '' || payload.purchaseCost === null ? 0 : Number(payload.purchaseCost) || 0;
+    }
+    if (payload.billDate !== undefined && payload.purchaseDate === undefined) {
+      payload.purchaseDate = payload.billDate || null;
+      if (payload.billCopyDate === undefined) payload.billCopyDate = payload.billDate ? String(payload.billDate).slice(0, 10) : '';
+    }
+    delete payload.vendor;
+    delete payload.poNumber;
+    delete payload.warranty;
+    delete payload.purchaseCost;
+    delete payload.billDate;
+
+    // Auto-fill still-blank procurement fields from matching Inward Register record
+    const effectiveSite = oldState.site || DEFAULT_SITE;
+    const effectiveInwardNo = payload.inwardNumber ?? oldState.inwardNumber;
+    const effectiveBillNo = payload.billNo ?? oldState.billNo;
+    const updInwardConds = [];
+    if (effectiveInwardNo && !isNAOrDummy(effectiveInwardNo)) {
+      updInwardConds.push({ inwardNumber: { $regex: new RegExp(`^${escapeRegex(String(effectiveInwardNo).trim())}$`, 'i') } });
+    }
+    if (effectiveBillNo && !isNAOrDummy(effectiveBillNo)) {
+      updInwardConds.push({ invoiceNumber: { $regex: new RegExp(`^${escapeRegex(String(effectiveBillNo).trim())}$`, 'i') } });
+    }
+    if (updInwardConds.length > 0) {
+      try {
+        const matchedInward = await Inward.findOne({ site: effectiveSite, $or: updInwardConds }).sort({ createdAt: -1 });
+        if (matchedInward) {
+          if (!effectiveInwardNo) payload.inwardNumber = matchedInward.inwardNumber;
+          if (!(payload.vendorName ?? oldState.vendorName) && matchedInward.vendor) payload.vendorName = matchedInward.vendor;
+          if (!(payload.po ?? oldState.po) && (matchedInward.purchaseOrderNumber || matchedInward.poNumber)) {
+            payload.po = matchedInward.purchaseOrderNumber || matchedInward.poNumber;
+          }
+          if (!(payload.billNo ?? oldState.billNo) && matchedInward.invoiceNumber) payload.billNo = matchedInward.invoiceNumber;
+          if (!(payload.billCopyDate ?? oldState.billCopyDate) && matchedInward.invoiceDate) {
+            payload.billCopyDate = matchedInward.invoiceDate.toISOString?.().split('T')[0] || String(matchedInward.invoiceDate).slice(0, 10);
+          }
+          if (!(payload.invoiceImage ?? oldState.invoiceImage)) {
+            const invAtt =
+              (matchedInward.attachments || []).find((a) => a.fileType?.toLowerCase() === 'invoice' || a.fileName?.toLowerCase().includes('invoice') || a.fileName?.toLowerCase().includes('bill')) ||
+              (matchedInward.documents || []).find((d) => d.docType?.toLowerCase() === 'invoice' || d.fileType?.toLowerCase() === 'invoice' || d.fileName?.toLowerCase().includes('invoice') || d.fileName?.toLowerCase().includes('bill')) ||
+              matchedInward.attachments?.[0] ||
+              matchedInward.documents?.[0];
+            if (invAtt?.fileUrl) payload.invoiceImage = invAtt.fileUrl;
+          }
+        }
+      } catch {}
+    }
+
     if (payload.department) {
       payload.department = normalizeDepartmentName(payload.department);
     }
@@ -393,8 +578,35 @@ export const updateAsset = async (req, res) => {
       delete payload.pairedWithAssetId;
       delete payload.pairedWithAssetNo;
     }
+    if (typeof payload.sr === 'string') {
+      payload.sr = payload.sr.trim();
+    }
     const updated = await Asset.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     const diff = calculateDiff(oldState, updated.toObject());
+
+    const isNowAssigned =
+      updated.status === 'Assigned' &&
+      !isNAOrDummy(updated.userName) &&
+      String(updated.userName).trim().toLowerCase() !== 'unassigned';
+    const recipientChanged =
+      oldState.status !== 'Assigned' ||
+      String(oldState.assignedEmployeeId || '') !== String(updated.assignedEmployeeId || '') ||
+      String(oldState.empCode || '').trim().toLowerCase() !== String(updated.empCode || '').trim().toLowerCase() ||
+      String(oldState.userName || '').trim().toLowerCase() !== String(updated.userName || '').trim().toLowerCase();
+
+    if (isNowAssigned && recipientChanged) {
+      await createAssetIssuedNotification({
+        site: updated.site || DEFAULT_SITE,
+        title: 'Asset Issued',
+        message: `${updated.assetNo || updated.sr} (${updated.make} ${updated.model}) issued to ${updated.userName}${updated.department ? ` (${updated.department})` : ''}.`,
+        link: 'asset-assign',
+        employeeId: updated.assignedEmployeeId || null,
+        empCode: updated.empCode || '',
+        email: updated.mailId || '',
+        userName: updated.userName,
+        department: updated.department || null,
+      });
+    }
 
     try {
       await recordAuditLog({
@@ -411,7 +623,7 @@ export const updateAsset = async (req, res) => {
 
     res.status(200).json({ success: true, data: updated, message: 'Asset updated successfully' });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    return handleAssetWriteError(res, error, 400, req.body?.sr);
   }
 };
 
@@ -457,9 +669,23 @@ export const deleteAsset = async (req, res) => {
 // @route   POST /api/assets/:id/assign
 export const assignAsset = async (req, res) => {
   try {
-    const { userName, empCode, mailId, department, plant, assignedDate, expectedReturnDate, remarks, actorName, pairedWithAssetId, pairedWithAssetNo } = req.body;
+    const {
+      assignedEmployeeId,
+      userName,
+      empCode,
+      mailId,
+      department,
+      plant,
+      assignedDate,
+      expectedReturnDate,
+      remarks,
+      actorName,
+      pairedWithAssetId,
+      pairedWithAssetNo,
+    } = req.body;
     const asset = await Asset.findById(req.params.id);
     if (!asset || !canAccessSiteRecord(asset, req)) return sendCrossSiteDenied(res, 'Asset');
+    const targetSite = asset.site || DEFAULT_SITE;
 
     const oldState = {
       status: asset.status,
@@ -471,12 +697,29 @@ export const assignAsset = async (req, res) => {
 
     const actor = req.user?.name || actorName || 'IT Admin';
 
+    const recipient = await resolveNotificationRecipient({
+      site: targetSite,
+      employeeId: assignedEmployeeId || null,
+      empCode: empCode || '',
+      email: mailId || '',
+      userName: userName || '',
+    });
+
     asset.status = 'Assigned';
-    asset.userName = userName || asset.userName;
-    asset.empCode = empCode || asset.empCode;
-    asset.mailId = mailId || asset.mailId;
-    asset.department = department || asset.department;
+    asset.assignedEmployeeId = recipient.recipientEmployeeId || assignedEmployeeId || asset.assignedEmployeeId || null;
+    asset.userName = userName || recipient.employee?.name || asset.userName;
+    asset.empCode = empCode || recipient.recipientEmpCode || asset.empCode;
+    asset.mailId = mailId || recipient.recipientEmail || asset.mailId;
+    asset.department = department || recipient.employee?.department || asset.department;
     asset.plant = plant || asset.plant;
+    const recipientChanged =
+      oldState.status !== 'Assigned' ||
+      String(oldState.empCode || '').trim().toLowerCase() !== String(asset.empCode || '').trim().toLowerCase() ||
+      String(oldState.userName || '').trim().toLowerCase() !== String(asset.userName || '').trim().toLowerCase();
+    if (recipientChanged) {
+      asset.receiptAcknowledged = false;
+      asset.receiptAcknowledgedAt = null;
+    }
     asset.assignedDate = assignedDate ? new Date(assignedDate) : new Date();
     asset.expectedReturnDate = expectedReturnDate ? new Date(expectedReturnDate) : null;
     if (pairedWithAssetId || pairedWithAssetNo) {
@@ -512,6 +755,19 @@ export const assignAsset = async (req, res) => {
         department: asset.department,
       },
       details: `Issued ${asset.assetNo || asset.sr} to ${asset.userName} (${asset.department})`,
+    });
+
+    await createAssetIssuedNotification({
+      site: targetSite,
+      title: 'Asset Issued',
+      message: `${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) issued to ${asset.userName}${asset.department ? ` (${asset.department})` : ''}.`,
+      link: 'asset-assign',
+      employee: recipient.employee,
+      employeeId: asset.assignedEmployeeId || null,
+      empCode: asset.empCode || '',
+      email: asset.mailId || '',
+      userName: asset.userName,
+      department: asset.department || null,
     });
 
     res.status(200).json({ success: true, data: asset, message: `Asset assigned to ${asset.userName}` });
@@ -591,6 +847,8 @@ export const transferAsset = async (req, res) => {
     asset.plant = newPlant || asset.plant;
     asset.status = 'Assigned';
     asset.assignedDate = new Date();
+    asset.receiptAcknowledged = false;
+    asset.receiptAcknowledgedAt = null;
     if (remarks) asset.remarks = remarks;
 
     asset.history.unshift({
@@ -611,6 +869,17 @@ export const transferAsset = async (req, res) => {
       oldValues: { userName: oldUser, department: oldDept },
       newValues: { userName: newUserName, department: asset.department },
       details: `Transferred from ${oldUser} to ${newUserName}`,
+    });
+
+    await createAssetIssuedNotification({
+      site: asset.site || DEFAULT_SITE,
+      title: 'Asset Issued (Transferred)',
+      message: `${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) transferred from ${oldUser} to ${newUserName}${asset.department ? ` (${asset.department})` : ''}.`,
+      link: 'asset-transfer',
+      empCode: asset.empCode || '',
+      email: asset.mailId || '',
+      userName: newUserName,
+      department: asset.department || null,
     });
 
     res.status(200).json({ success: true, data: asset, message: `Asset transferred to ${newUserName}` });
@@ -814,6 +1083,8 @@ export const replaceAsset = async (req, res) => {
       newAsset.plant = prevCustodian.plant;
       newAsset.floorCabin = prevCustodian.floorCabin;
       newAsset.assignedDate = now;
+      newAsset.receiptAcknowledged = false;
+      newAsset.receiptAcknowledgedAt = null;
       if (prevCustodian.pairedWithAssetId || prevCustodian.pairedWithAssetNo) {
         newAsset.specifications = {
           ...(newAsset.specifications || {}),
@@ -843,10 +1114,10 @@ export const replaceAsset = async (req, res) => {
         department: prevCustodian.department,
         existingAssets,
       });
-      const cleanPlant = (prevCustodian.plant || 'Vitromed').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const cleanPlant = (prevCustodian.plant || targetSite || 'Vitromed').toUpperCase().replace(/[^A-Z0-9]/g, '');
       const sr = !isNAOrDummy(quickNewReplacement.sr)
         ? quickNewReplacement.sr.trim()
-        : `SR-${cleanPlant}-${assetNo}`;
+        : await ensureUniqueFallbackSerial(`SR-${cleanPlant}-${assetNo}`);
 
       newAsset = await Asset.create({
         sn: highestSn + 1,
@@ -951,13 +1222,27 @@ export const replaceAsset = async (req, res) => {
       details: `Replaced ${oldAsset.assetNo || oldAsset.sr} (${oldAsset.deviceType}) with ${newAsset.assetNo || newAsset.sr} for ${prevCustodian.userName}. Reason: ${reason}`,
     });
 
+    if (prevCustodian.userName && prevCustodian.userName.toLowerCase() !== 'unassigned') {
+      await createAssetIssuedNotification({
+        site: targetSite,
+        title: 'Replacement Asset Issued',
+        message: `${newAsset.assetNo || newAsset.sr} (${newAsset.make} ${newAsset.model}) issued to ${prevCustodian.userName} replacing ${oldAsset.assetNo || oldAsset.sr}.`,
+        link: 'inventory-all',
+        employeeId: prevCustodian.assignedEmployeeId || null,
+        empCode: prevCustodian.empCode || '',
+        email: prevCustodian.mailId || '',
+        userName: prevCustodian.userName,
+        department: prevCustodian.department || null,
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: `Replaced ${oldAsset.assetNo || oldAsset.sr} with ${newAsset.assetNo || newAsset.sr} for ${prevCustodian.userName}`,
       data: { oldAsset, newAsset },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return handleAssetWriteError(res, error, 500, req.body?.quickNewReplacement?.sr);
   }
 };
 
@@ -1292,6 +1577,8 @@ const deriveCategoryFromDeviceType = (deviceType = '', rawCategory = '') => {
     t.includes('headphone') ||
     t.includes('headset') ||
     t.includes('earphone') ||
+    t.includes('hdd') ||
+    t.includes('ssd') ||
     t.includes('peripheral') ||
     t.includes('cable') ||
     t.includes('adapter') ||
@@ -2515,6 +2802,7 @@ export const allocateAssets = async (req, res) => {
 
     for (const asset of requestedAssets) {
       asset.status = 'Assigned';
+      asset.assignedEmployeeId = targetEmployee ? (targetEmployee._id || targetEmployee.id) : asset.assignedEmployeeId || null;
       asset.userName = finalName;
       asset.empCode = finalCode;
       asset.mailId = finalEmail;
@@ -2570,6 +2858,23 @@ export const allocateAssets = async (req, res) => {
         });
       } catch {}
     }
+
+    const assetTags = updatedAssets.map((a) => a.assetNo || a.sr).join(', ');
+    await createAssetIssuedNotification({
+      site: targetSite,
+      title: updatedAssets.length === 1 ? 'Asset Issued' : 'Assets Issued',
+      message:
+        updatedAssets.length === 1
+          ? `${assetTags} (${updatedAssets[0].make} ${updatedAssets[0].model}) issued to ${finalName} (${finalDept}). Ref: ${allocationRef}`
+          : `${updatedAssets.length} assets (${assetTags}) issued to ${finalName} (${finalDept}). Ref: ${allocationRef}`,
+      link: 'asset-assign',
+      employee: targetEmployee,
+      employeeId: targetEmployee ? (targetEmployee._id || targetEmployee.id) : null,
+      empCode: finalCode,
+      email: finalEmail,
+      userName: finalName,
+      department: finalDept,
+    });
 
     res.status(200).json({
       success: true,
@@ -2661,6 +2966,20 @@ export const acknowledgeAsset = async (req, res) => {
     });
 
     await asset.save();
+
+    if (completedTransferCount === 0 && asset.userName && asset.userName.toLowerCase() !== 'unassigned') {
+      await createAssetIssuedNotification({
+        site: asset.site || DEFAULT_SITE,
+        title: 'Asset Accepted',
+        message: `${asset.assetNo || asset.sr} (${asset.make} ${asset.model}) accepted and added to ${asset.userName}'s assets.`,
+        link: 'asset-assign',
+        employeeId: asset.assignedEmployeeId || null,
+        empCode: asset.empCode || '',
+        email: asset.mailId || '',
+        userName: asset.userName,
+        department: asset.department || null,
+      });
+    }
 
     await recordAuditLog({
       req,

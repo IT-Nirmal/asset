@@ -8,10 +8,13 @@ import {
   Paperclip,
   Check,
   ExternalLink,
+  Download,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useToast } from '../common/Toast';
 import { useAuth } from '../../context/AuthContext';
+import { openAttachmentDocument } from '../../utils/format';
+import { dataUrlToBlob } from '../../utils/pdfRender';
 
 export default function InwardDetailModal({
   inward,
@@ -81,15 +84,27 @@ export default function InwardDetailModal({
     e.preventDefault();
     setCreateLoading(true);
     try {
+      const assetList = Array.from({ length: Math.max(inward.quantity || 1, customSerials.length) }).map((_, idx) => ({
+        serialNumber: String(customSerials[idx] || '').trim(),
+        condition: assetCondition,
+      }));
       const res = await api.createAssetsFromInward(inward._id, {
+        assetList,
         customSerials,
         condition: assetCondition,
         actorName: user?.name || 'IT Admin',
       });
 
+      const createdCount = res.count ?? (Array.isArray(res.data) ? res.data.length : 0);
+      const linkedCount = res.linkedCount || 0;
+      if (createdCount === 0 && linkedCount === 0) {
+        toast.error(res.message || 'No inventory assets were created.');
+        return;
+      }
+
       toast.success(
-        `Successfully created ${res.data?.createdAssets?.length || inward.quantity} inventory assets!`,
-        'Assets Generated'
+        res.message || `Successfully created ${createdCount} inventory asset(s)!`,
+        createdCount > 0 ? 'Assets Generated' : 'Assets Linked'
       );
       setShowCreateAssetsForm(false);
       if (onRefresh) onRefresh();
@@ -184,7 +199,9 @@ export default function InwardDetailModal({
           }}
         >
           {/* Top Verification Action Bar */}
-          {inward.status !== 'Asset Created' && inward.status !== 'Verified & Created' && (
+          {((inward.status !== 'Asset Created' && inward.status !== 'Verified & Created') ||
+            !inward.createdAssets ||
+            inward.createdAssets.length === 0) && (
             <div
               style={{
                 backgroundColor: 'rgba(2, 132, 199, 0.06)',
@@ -203,14 +220,14 @@ export default function InwardDetailModal({
                   Receipt Verification & Inventory Conversion
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  {inward.status === 'Verified'
+                  {inward.status === 'Verified' || inward.status === 'Asset Created'
                     ? 'Material verified. Ready to create individual Asset Master records.'
                     : 'Inspect physical items against bill/specs and complete verification.'}
                 </div>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                {inward.status === 'Verified' ? (
+                {inward.status === 'Verified' || inward.status === 'Asset Created' ? (
                   <button
                     type="button"
                     onClick={() => setShowCreateAssetsForm(true)}
@@ -614,29 +631,64 @@ export default function InwardDetailModal({
               {inward.attachments && inward.attachments.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                   <strong>Attachments:</strong>
-                  {inward.attachments.map((doc, dIdx) => (
-                    <a
-                      key={dIdx}
-                      href={doc.fileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.3rem',
-                        color: '#0284c7',
-                        textDecoration: 'none',
-                        backgroundColor: 'var(--bg-surface-raised, #f8fafc)',
-                        padding: '0.2rem 0.5rem',
-                        borderRadius: '4px',
-                        border: '1px solid var(--border-default)',
-                      }}
-                    >
-                      <Paperclip size={12} />
-                      <span>{doc.fileName || 'Attachment ' + (dIdx + 1)}</span>
-                      <ExternalLink size={10} />
-                    </a>
-                  ))}
+                  {inward.attachments.map((doc, dIdx) => {
+                    const label = doc.fileName || `Attachment ${dIdx + 1}`;
+                    const handleDownload = () => {
+                      const fileUrl = typeof doc === 'string' ? doc : doc.fileUrl;
+                      if (!fileUrl) return;
+                      let href = fileUrl;
+                      let tempUrl = null;
+                      try {
+                        if (fileUrl.startsWith('data:')) {
+                          tempUrl = URL.createObjectURL(dataUrlToBlob(fileUrl));
+                          href = tempUrl;
+                        }
+                      } catch {}
+                      const a = document.createElement('a');
+                      a.href = href;
+                      a.download = label;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      if (tempUrl) setTimeout(() => URL.revokeObjectURL(tempUrl), 10_000);
+                    };
+
+                    return (
+                      <div key={dIdx} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => openAttachmentDocument(doc)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            color: '#0284c7',
+                            backgroundColor: 'var(--bg-surface-raised, #f8fafc)',
+                            padding: '0.25rem 0.6rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--border-default)',
+                            cursor: 'pointer',
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                          }}
+                          title={`Open ${label}`}
+                        >
+                          <Paperclip size={12} />
+                          <span>{label}</span>
+                          <ExternalLink size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownload}
+                          className="btn btn-ghost btn-icon btn-xs"
+                          title={`Download ${label}`}
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <Download size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

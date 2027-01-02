@@ -51,6 +51,7 @@ export default function UserManagement() {
   // Form State for Create User
   const [createForm, setCreateForm] = useState({
     name: '',
+    username: '',
     email: '',
     password: '',
     role: 'User',
@@ -61,6 +62,7 @@ export default function UserManagement() {
   // Form State for Edit User
   const [editForm, setEditForm] = useState({
     name: '',
+    username: '',
     email: '',
     role: 'User',
     site: defaultNewUserSite,
@@ -198,11 +200,18 @@ export default function UserManagement() {
 
     setSubmitting(true);
     try {
-      await api.createUser(createForm);
+      const payload = { ...createForm };
+      if (!payload.username.trim()) {
+        delete payload.username;
+      } else {
+        payload.username = payload.username.trim().toLowerCase();
+      }
+      await api.createUser(payload);
       toast.success(`User "${createForm.name}" created successfully!`);
       setShowCreateModal(false);
       setCreateForm({
         name: '',
+        username: '',
         email: '',
         password: '',
         role: 'User',
@@ -225,6 +234,7 @@ export default function UserManagement() {
     setEditingUser(targetUser);
     setEditForm({
       name: targetUser.name || '',
+      username: targetUser.username || '',
       email: targetUser.email || '',
       role: targetUser.canonicalRole || targetUser.role || 'User',
       site: targetUser.site || 'Baisgodam',
@@ -245,6 +255,11 @@ export default function UserManagement() {
     setSubmitting(true);
     try {
       const payload = { ...editForm };
+      if (!payload.username.trim()) {
+        delete payload.username;
+      } else {
+        payload.username = payload.username.trim().toLowerCase();
+      }
       if (!payload.password.trim()) {
         delete payload.password;
       }
@@ -866,6 +881,17 @@ export default function UserManagement() {
                 </div>
 
                 <div className="form-group">
+                  <label className="form-label">Username (Login ID)</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Optional — e.g. rahul.sharma (auto from email if blank)"
+                    value={createForm.username}
+                    onChange={(e) => setCreateForm({ ...createForm, username: e.target.value.replace(/\s+/g, '') })}
+                  />
+                </div>
+
+                <div className="form-group">
                   <label className="form-label">Email Address *</label>
                   <input
                     type="email"
@@ -968,6 +994,17 @@ export default function UserManagement() {
                     className="form-control"
                     value={editForm.name}
                     onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Username (Login ID)</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="e.g. rahul.sharma"
+                    value={editForm.username}
+                    onChange={(e) => setEditForm({ ...editForm, username: e.target.value.replace(/\s+/g, '') })}
                   />
                 </div>
 

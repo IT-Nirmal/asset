@@ -54,6 +54,8 @@ export function isNetworkDevice(deviceType, details = {}) {
     dt.includes('speaker') ||
     dt.includes('projector') ||
     dt.includes('drive') ||
+    dt.includes('hdd') ||
+    dt.includes('ssd') ||
     dt.includes('dock') ||
     dt.includes('dongle') ||
     dt.includes('cable') ||
@@ -173,6 +175,8 @@ export function isComputingDevice(deviceType, details = {}) {
     dt.includes('earphone') ||
     dt.includes('speaker') ||
     dt.includes('biometric') ||
+    dt.includes('hdd') ||
+    dt.includes('ssd') ||
     dt.includes('dock') ||
     dt.includes('dongle') ||
     dt.includes('phone') ||

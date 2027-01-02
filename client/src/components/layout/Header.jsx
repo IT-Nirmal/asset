@@ -126,11 +126,20 @@ export default function Header({
   };
 
   const resolveNotifTarget = (n) => {
+    const isRegularUser = !isSuperAdmin && !isAdmin;
     const rawLink = String(n?.link || '').trim().replace(/^[#/]+/, '');
-    if (rawLink) return rawLink;
     const text = `${n?.type || ''} ${n?.title || ''} ${n?.message || ''}`.toLowerCase();
+    const isAssignment = n?.type === 'assignment' || /issued|assigned|transfer|handover|gate pass|custody/.test(text);
+    if (isRegularUser) {
+      if (isAssignment || ['asset-assign', 'asset-transfer', 'inventory-all', 'assets-all'].includes(rawLink)) {
+        return 'dashboard';
+      }
+      if (rawLink && ['dashboard', 'employee-self-service', 'audit-logs'].includes(rawLink)) return rawLink;
+      return 'dashboard';
+    }
+    if (rawLink) return rawLink;
     if (n?.type === 'maintenance' || /maintenance|repair|issue reported|ticket/.test(text)) return 'asset-maintenance';
-    if (n?.type === 'assignment' || /transfer|handover|gate pass|custody/.test(text)) return 'asset-transfer';
+    if (isAssignment) return 'asset-transfer';
     if (/warranty|amc/.test(text)) return 'asset-warranty';
     if (/physical audit|qr/.test(text)) return 'physical-audit';
     return '';
@@ -145,7 +154,7 @@ export default function Header({
       }
       if (notifFilter === 'transfers') {
         const text = `${n.type || ''} ${n.title || ''}`.toLowerCase();
-        return n.type === 'assignment' || /transfer|handover|gate pass/.test(text);
+        return n.type === 'assignment' || /issued|assigned|transfer|handover|gate pass/.test(text);
       }
       return true;
     });
@@ -222,6 +231,7 @@ export default function Header({
         item.ramSize,
         item.storage,
         item.billNo,
+        item.inwardNumber,
       ]
         .filter(Boolean)
         .join(' ')
@@ -1420,7 +1430,7 @@ export default function Header({
                     const isUnread = !n.read;
                     const rawText = `${n.type || ''} ${n.title || ''}`.toLowerCase();
                     const isMaint = n.type === 'maintenance' || /maintenance|issue|repair/.test(rawText);
-                    const isTransfer = n.type === 'assignment' || /transfer|handover|gate pass/.test(rawText);
+                    const isTransfer = n.type === 'assignment' || /issued|assigned|transfer|handover|gate pass/.test(rawText);
                     const IconComp = isMaint ? Wrench : isTransfer ? ArrowLeftRight : ShieldAlert;
                     const iconColor = isMaint ? '#d97706' : isTransfer ? '#2563eb' : '#64748b';
                     const iconBg = isMaint ? 'rgba(245, 158, 11, 0.12)' : isTransfer ? 'rgba(37, 99, 235, 0.1)' : 'var(--bg-surface-raised)';

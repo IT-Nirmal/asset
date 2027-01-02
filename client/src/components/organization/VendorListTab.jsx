@@ -4,16 +4,31 @@ import {
   Plus,
   Mail,
   Phone,
+  MapPin,
+  Edit3,
   X,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useToast } from '../common/Toast';
+import { useAuth } from '../../context/AuthContext';
+
+const EMPTY_FORM = {
+  name: '',
+  contactPerson: '',
+  email: '',
+  phone: '',
+  address: '',
+  category: 'Hardware & IT Equipment',
+};
 
 export default function VendorListTab({ vendors = [], assets = [], onSuccess }) {
   const toast = useToast();
+  const { isSuperAdmin } = useAuth();
   const [showModal, setShowModal] = useState(false);
+  const [vendorToEdit, setVendorToEdit] = useState(null);
   const [loading, setLoading] = useState(false);
   const [deviceTypeFilter, setDeviceTypeFilter] = useState('All');
+  const [form, setForm] = useState(EMPTY_FORM);
 
   const deviceTypeOptions = useMemo(() => {
     const set = new Set();
@@ -35,14 +50,32 @@ export default function VendorListTab({ vendors = [], assets = [], onSuccess }) 
       );
     });
   }, [vendors, assets, deviceTypeFilter]);
-  const [form, setForm] = useState({
-    name: '',
-    contactPerson: '',
-    email: '',
-    phone: '',
-    address: '',
-    category: 'Hardware & IT Equipment',
-  });
+
+  const openAddModal = () => {
+    setVendorToEdit(null);
+    setForm(EMPTY_FORM);
+    setShowModal(true);
+  };
+
+  const openEditModal = (vendor) => {
+    if (!isSuperAdmin) return;
+    setVendorToEdit(vendor);
+    setForm({
+      name: vendor.name || '',
+      contactPerson: vendor.contactPerson || '',
+      email: vendor.email || '',
+      phone: vendor.phone || '',
+      address: vendor.address || '',
+      category: vendor.category || 'Hardware & IT Equipment',
+    });
+    setShowModal(true);
+  };
+
+  const closeModal = () => {
+    setShowModal(false);
+    setVendorToEdit(null);
+    setForm(EMPTY_FORM);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -52,13 +85,21 @@ export default function VendorListTab({ vendors = [], assets = [], onSuccess }) 
     }
     setLoading(true);
     try {
-      await api.createVendor(form);
-      toast.success('Vendor added successfully');
-      setShowModal(false);
-      setForm({ name: '', contactPerson: '', email: '', phone: '', address: '', category: 'Hardware & IT Equipment' });
+      if (vendorToEdit) {
+        if (!isSuperAdmin) {
+          toast.error('Only Super Admin can edit vendors');
+          return;
+        }
+        await api.updateVendor(vendorToEdit._id, form);
+        toast.success('Vendor updated successfully');
+      } else {
+        await api.createVendor(form);
+        toast.success('Vendor added successfully');
+      }
+      closeModal();
       if (onSuccess) onSuccess();
     } catch (err) {
-      toast.error(err.message || 'Failed to add vendor');
+      toast.error(err.message || (vendorToEdit ? 'Failed to update vendor' : 'Failed to add vendor'));
     } finally {
       setLoading(false);
     }
@@ -94,7 +135,7 @@ export default function VendorListTab({ vendors = [], assets = [], onSuccess }) 
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setShowModal(true)}
+            onClick={openAddModal}
             style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}
           >
             <Plus size={16} />
@@ -112,48 +153,62 @@ export default function VendorListTab({ vendors = [], assets = [], onSuccess }) 
               (deviceTypeFilter === 'All' || (a.deviceType || '').trim() === deviceTypeFilter)
           ).length;
           return (
-          <div key={v._id || v.name} className="card card-hoverable" style={{ padding: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.85rem' }}>
-              <div
-                style={{
-                  width: '40px',
-                  height: '40px',
-                  borderRadius: '8px',
-                  backgroundColor: 'rgba(251, 191, 36, 0.1)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#fbbf24',
-                }}
-              >
-                <Truck size={20} />
+            <div key={v._id || v.name} className="card card-hoverable" style={{ padding: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div
+                  style={{
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(251, 191, 36, 0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#fbbf24',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Truck size={20} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {v.name}
+                  </h3>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{v.category}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                  <span className="badge badge-info">{suppliedCount} Assets</span>
+                  {isSuperAdmin && v._id && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon btn-xs"
+                      title="Edit Vendor (Super Admin only)"
+                      onClick={() => openEditModal(v)}
+                    >
+                      <Edit3 size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div style={{ flex: 1 }}>
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                  {v.name}
-                </h3>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{v.category}</span>
-              </div>
-              <span className="badge badge-info">{suppliedCount} Assets</span>
-            </div>
 
-            {v.contactPerson && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>Contact: {v.contactPerson}</div>}
-            {v.email && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}><Mail size={13} /> {v.email}</div>}
-            {v.phone && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.2rem' }}><Phone size={13} /> {v.phone}</div>}
-          </div>
+              {v.contactPerson && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>Contact: {v.contactPerson}</div>}
+              {v.email && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}><Mail size={13} /> {v.email}</div>}
+              {v.phone && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.2rem' }}><Phone size={13} /> {v.phone}</div>}
+              {v.address && <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'flex-start', gap: '0.35rem', marginTop: '0.25rem' }}><MapPin size={13} style={{ flexShrink: 0, marginTop: '2px' }} /> <span>{v.address}</span></div>}
+            </div>
           );
         })}
       </div>
 
       {showModal && (
-        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+        <div className="modal-overlay" onClick={closeModal}>
           <div className="modal-content" style={{ maxWidth: '500px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Truck size={18} color="var(--primary)" />
-                <h3>Add Vendor / OEM Partner</h3>
+                <h3>{vendorToEdit ? 'Edit Vendor / OEM Partner' : 'Add Vendor / OEM Partner'}</h3>
               </div>
-              <button type="button" className="btn btn-ghost btn-icon btn-xs" onClick={() => setShowModal(false)}>
+              <button type="button" className="btn btn-ghost btn-icon btn-xs" onClick={closeModal}>
                 <X size={16} />
               </button>
             </div>
@@ -226,11 +281,11 @@ export default function VendorListTab({ vendors = [], assets = [], onSuccess }) 
                 </div>
               </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowModal(false)}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={closeModal}>
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={loading}>
-                  {loading ? 'Saving...' : 'Create Vendor'}
+                  {loading ? 'Saving...' : vendorToEdit ? 'Save Changes' : 'Create Vendor'}
                 </button>
               </div>
             </form>

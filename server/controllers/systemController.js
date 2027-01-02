@@ -762,7 +762,7 @@ export const getUserById = async (req, res) => {
 
 export const createUser = async (req, res) => {
   try {
-    const { name, email, password, role, department, employeeId, site } = req.body;
+    const { name, username: rawUsername, email, password, role, department, employeeId, site } = req.body;
     const callerRole = normalizeRole(req.user?.role || 'Super Admin');
     const targetRole = normalizeRole(role || 'User');
     const targetSite = resolveWriteSite(req, site);
@@ -802,17 +802,29 @@ export const createUser = async (req, res) => {
       });
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
+    const cleanEmail = email.toLowerCase().trim();
+    const existing = await User.findOne({ email: cleanEmail });
     if (existing) {
       return res.status(400).json({ success: false, message: `Email "${email}" is already registered` });
     }
 
-    const username = email.toLowerCase().trim().split('@')[0];
+    const normalizedUsername = rawUsername
+      ? String(rawUsername).trim().toLowerCase()
+      : cleanEmail.split('@')[0];
+
+    if (/\s/.test(normalizedUsername)) {
+      return res.status(400).json({ success: false, message: 'Username cannot contain spaces.' });
+    }
+
+    const existingUsername = await User.findOne({ username: normalizedUsername });
+    if (existingUsername) {
+      return res.status(400).json({ success: false, message: `Username "${normalizedUsername}" is already taken` });
+    }
 
     const user = await User.create({
       name: name.trim(),
-      username: username,
-      email: email.toLowerCase().trim(),
+      username: normalizedUsername,
+      email: cleanEmail,
       password, // Pre-save hook hashes with bcrypt
       role: targetRole,
       site: targetSite,
@@ -876,6 +888,23 @@ export const updateUser = async (req, res) => {
 
     if (updateData.email) updateData.email = updateData.email.toLowerCase().trim();
     if (updateData.role) updateData.role = normalizeRole(updateData.role);
+    if (updateData.username !== undefined) {
+      const cleanedUsername = String(updateData.username || '').trim().toLowerCase();
+      if (!cleanedUsername) {
+        delete updateData.username;
+      } else if (/\s/.test(cleanedUsername)) {
+        return res.status(400).json({ success: false, message: 'Username cannot contain spaces.' });
+      } else {
+        const duplicateUsername = await User.findOne({
+          username: cleanedUsername,
+          _id: { $ne: targetUser._id },
+        });
+        if (duplicateUsername) {
+          return res.status(400).json({ success: false, message: `Username "${cleanedUsername}" is already taken` });
+        }
+        updateData.username = cleanedUsername;
+      }
+    }
 
     // Safeguard 1: Admin can only edit User accounts and cannot elevate anyone to Admin or Super Admin
     if (callerRole === 'Admin') {
@@ -1380,13 +1409,10 @@ export const getMasterSettings = async (req, res) => {
         key: 'master_config',
         plants: [
           { name: 'Vitromed', code: 'VIT', address: '22 Godam Industrial Area, Jaipur' },
-          { name: 'JPPL', code: 'JPL', address: 'Jaipur Poly Plast, Sitapura' },
+          { name: 'JPPL', code: 'JPL', address: 'JPPL (Jai Poly Pan Pvt. Ltd.)' },
           { name: 'Avacara', code: 'AVC', address: 'Avacara Health, Mahindra World City' },
         ],
         departments: [
-          { name: 'Vitromed Baisgodam 3rd Floor', code: 'V3F' },
-          { name: 'Vitromed Baisgodam 2nd Floor', code: 'V2F' },
-          { name: 'Vitromed Baisgodam 1st Floor', code: 'V1F' },
           { name: 'Accounts', code: 'ACC' },
           { name: 'Production', code: 'PROD' },
           { name: 'Quality Lab', code: 'QC' },

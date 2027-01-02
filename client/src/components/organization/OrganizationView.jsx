@@ -14,6 +14,9 @@ import {
   List,
   Upload, ArrowUpDown, ArrowUp, ArrowDown,
   Eye,
+  MapPin,
+  Filter,
+  RotateCcw,
 } from 'lucide-react';
 import BulkAddEmployeesModal from './BulkAddEmployeesModal';
 import EmployeeProfileModal from './EmployeeProfileModal';
@@ -25,6 +28,7 @@ import { AssignEmployeeIdModal, AddEmployeeModal, DeleteEmployeeModal } from './
 import { getEmployeeAssets } from '../../utils/employeeAssets';
 import { normalizeDepartmentName } from '../../utils/format';
 import { compareSortValues } from '../../utils/tableSort';
+import { COMPANY_PLANTS } from '../../constants/organization';
 
 export default function OrganizationView({
   type = 'employees',
@@ -43,6 +47,7 @@ export default function OrganizationView({
 }) {
   const [searchTerm, setSearchTerm] = useState(globalSearch || '');
   const [departmentFilter, setDepartmentFilter] = useState('All');
+  const [locationFilter, setLocationFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [fleetFilter, setFleetFilter] = useState('All');
   const [accountTypeFilter, setAccountTypeFilter] = useState('All');
@@ -88,6 +93,7 @@ export default function OrganizationView({
         (e.name || '').toLowerCase().includes(q) ||
         (e.employeeId || '').toLowerCase().includes(q) ||
         (e.department || '').toLowerCase().includes(q) ||
+        (e.location || '').toLowerCase().includes(q) ||
         (e.email || '').toLowerCase().includes(q) ||
         (e.designation || '').toLowerCase().includes(q) ||
         empAssets.some((a) =>
@@ -100,6 +106,9 @@ export default function OrganizationView({
       const matchesDept =
         departmentFilter === 'All' ||
         normalizeDepartmentName(e.department).toLowerCase() === normalizeDepartmentName(departmentFilter).toLowerCase();
+      const matchesLocation =
+        locationFilter === 'All' ||
+        (e.location || '').trim().toLowerCase() === locationFilter.trim().toLowerCase();
       const matchesStatus = statusFilter === 'All' || (e.status || 'Active') === statusFilter;
       const matchesFleet =
         fleetFilter === 'All' ||
@@ -114,9 +123,9 @@ export default function OrganizationView({
         deviceTypeFilter === 'All' ||
         empAssets.some((a) => (a.deviceType || '').trim() === deviceTypeFilter);
 
-      return matchesSearch && matchesDept && matchesStatus && matchesFleet && matchesAccountType && matchesDeviceType;
+      return matchesSearch && matchesDept && matchesLocation && matchesStatus && matchesFleet && matchesAccountType && matchesDeviceType;
     });
-  }, [employees, employeeAssetsMap, searchTerm, departmentFilter, statusFilter, fleetFilter, accountTypeFilter, deviceTypeFilter]);
+  }, [employees, employeeAssetsMap, searchTerm, departmentFilter, locationFilter, statusFilter, fleetFilter, accountTypeFilter, deviceTypeFilter]);
 
   const handleSort = (field) => {
     if (sortBy === field) {
@@ -138,6 +147,7 @@ export default function OrganizationView({
         return (employeeAssetsMap.get(e._id || e.employeeId || e.name) || []).length;
       }
       if (sortBy === 'department') return normalizeDepartmentName(e.department);
+      if (sortBy === 'location') return e.location || '';
       if (sortBy === 'designation') return e.designation || 'Staff';
       if (sortBy === 'status') return e.status || 'Active';
       return e[sortBy] ?? '';
@@ -166,304 +176,471 @@ export default function OrganizationView({
     return Array.from(new Set(fromDepts)).sort();
   }, [departments]);
 
+  const locationOptions = useMemo(() => {
+    const map = new Map(); // lowercase -> { label, count }
+    const addKey = (val) => {
+      const clean = (val || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, { label: clean, count: 0 });
+    };
+    COMPANY_PLANTS.forEach(addKey);
+    locations.forEach((l) => addKey(typeof l === 'object' ? l.name : l));
+    employees.forEach((e) => {
+      const clean = (e.location || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, { label: clean, count: 0 });
+      map.get(key).count += 1;
+    });
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [locations, employees]);
+
   return (
     <div className="page-container">
       {/* 1. EMPLOYEES DIRECTORY */}
-      {type === 'employees' && (
+      {type === 'employees' && (() => {
+        const hasActiveFilters =
+          Boolean(searchTerm.trim()) ||
+          departmentFilter !== 'All' ||
+          locationFilter !== 'All' ||
+          statusFilter !== 'All' ||
+          fleetFilter !== 'All' ||
+          accountTypeFilter !== 'All' ||
+          deviceTypeFilter !== 'All';
+
+        const resetAllFilters = () => {
+          setSearchTerm('');
+          setDepartmentFilter('All');
+          setLocationFilter('All');
+          setStatusFilter('All');
+          setFleetFilter('All');
+          setAccountTypeFilter('All');
+          setDeviceTypeFilter('All');
+        };
+
+        return (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1.25rem' }}>
+          {/* Page Header */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>Employees Directory</h1>
-                <span className="badge badge-info">{totalEmployees} Staff Members</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.02em' }}>
+                  Employees Directory
+                </h1>
+                <span className="badge badge-info">
+                  {hasActiveFilters ? `${sortedEmployees.length} of ${totalEmployees}` : `${totalEmployees} Staff`}
+                </span>
               </div>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.35rem', marginBottom: 0 }}>
-                Manage staff identification IDs, custodian profiles, and hardware assignments.
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginBottom: 0 }}>
+                Manage staff identification IDs, plant assignments, custodian profiles, and hardware allocations.
               </p>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => setShowBulkAddModal(true)} className="btn btn-outline btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <Upload size={15} /> <span>+ Bulk Add Users</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setShowBulkAddModal(true)} className="btn btn-outline btn-sm">
+                <Upload size={14} /> <span>Bulk Add Users</span>
               </button>
-              <button type="button" onClick={() => setShowAddEmpModal(true)} className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <Plus size={16} /> <span>+ Add Single Employee</span>
+              <button type="button" onClick={() => setShowAddEmpModal(true)} className="btn btn-primary btn-sm">
+                <Plus size={15} /> <span>Add Employee</span>
               </button>
             </div>
           </div>
 
-          {/* KPI Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-            <div className="card" style={{ padding: '0.9rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '6px', backgroundColor: 'rgba(99, 102, 241, 0.15)', color: '#818cf8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {/* KPI Summary Row */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.9rem', marginBottom: '1.25rem' }}>
+            <div className="card" style={{ padding: '0.95rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div className="dash-kpi-icon" style={{ backgroundColor: 'rgba(99, 102, 241, 0.14)', color: '#6366f1', flexShrink: 0 }}>
                 <Users size={18} />
               </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Total Staff</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>{totalEmployees}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Total Staff</div>
+                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.2 }}>{totalEmployees}</div>
               </div>
             </div>
 
-            <div className="card" style={{ padding: '0.9rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '6px', backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className="card" style={{ padding: '0.95rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div className="dash-kpi-icon" style={{ backgroundColor: 'rgba(2, 132, 199, 0.12)', color: '#0284c7', flexShrink: 0 }}>
                 <IdCard size={18} />
               </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>IDs Assigned</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#38bdf8' }}>{withIdCount} / {totalEmployees}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>IDs Assigned</div>
+                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0284c7', lineHeight: 1.2 }}>{withIdCount} <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>/ {totalEmployees}</span></div>
               </div>
             </div>
 
-            <div className="card" style={{ padding: '0.9rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '6px', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className="card" style={{ padding: '0.95rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div className="dash-kpi-icon" style={{ backgroundColor: 'var(--status-available-bg)', color: 'var(--status-available-text)', flexShrink: 0 }}>
                 <Laptop size={18} />
               </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Hardware Custody</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#34d399' }}>{withHardwareCount} Staff</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Hardware Custody</div>
+                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--status-available-text)', lineHeight: 1.2 }}>{withHardwareCount} <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Staff</span></div>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '0.95rem 1.15rem', display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div className="dash-kpi-icon" style={{ backgroundColor: 'rgba(139, 92, 246, 0.12)', color: '#7c3aed', flexShrink: 0 }}>
+                <Filter size={17} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  {hasActiveFilters ? 'Filtered Results' : 'Without Hardware'}
+                </div>
+                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                  {hasActiveFilters ? sortedEmployees.length : totalEmployees - withHardwareCount}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Search & Filter Bar */}
-          <div className="card" style={{ padding: '0.85rem 1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', flex: '1 1 260px' }}>
-              <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-faint)' }} />
-              <input
-                type="text"
-                placeholder="Search staff by name, employee ID, email, designation..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="form-control"
-                style={{ paddingLeft: '2rem', height: '36px', fontSize: '0.82rem' }}
-              />
-              {searchTerm && (
-                <button type="button" onClick={() => setSearchTerm('')} style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-faint)', cursor: 'pointer' }}>
-                  <X size={14} />
+          {/* Structured 2-Row Search & Filter Toolbar */}
+          <div className="card" style={{ padding: '1rem 1.15rem', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {/* Row 1: Search + Reset + View Toggle */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', flex: '1 1 280px', minWidth: 0 }}>
+                <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-faint)', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  placeholder="Search by name, employee ID, plant, department, email, or asset tag..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="form-control"
+                  style={{ paddingLeft: '2.15rem', paddingRight: searchTerm ? '2.1rem' : '0.75rem', height: '38px', fontSize: '0.83rem' }}
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-faint)', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center' }}
+                    title="Clear search"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="btn btn-outline btn-sm"
+                  style={{ height: '38px', whiteSpace: 'nowrap' }}
+                >
+                  <RotateCcw size={13} /> <span>Reset Filters</span>
                 </button>
               )}
+
+              <div className="dash-segmented" role="tablist" aria-label="View Mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                  className={`dash-segmented-btn ${viewMode === 'grid' ? 'active-primary' : ''}`}
+                >
+                  <LayoutGrid size={14} /> <span>Cards</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'table'}
+                  onClick={() => setViewMode('table')}
+                  className={`dash-segmented-btn ${viewMode === 'table' ? 'active-primary' : ''}`}
+                >
+                  <List size={14} /> <span>Table</span>
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem' }}>
-                <option value="All">All Departments ({deptList.length})</option>
-                {deptList.map((d) => <option key={d} value={d}>{d}</option>)}
-              </select>
+            {/* Row 2: Equal-Column Filter Dropdown Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.65rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Department</label>
+                <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }}>
+                  <option value="All">All ({deptList.length})</option>
+                  {deptList.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
 
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem' }}>
-                <option value="All">All Statuses</option>
-                <option value="Active">Active</option>
-                <option value="On Leave">On Leave</option>
-                <option value="Resigned">Resigned</option>
-              </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Plant / Location</label>
+                <select value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }} aria-label="Filter by Plant / Location">
+                  <option value="All">All ({locationOptions.length})</option>
+                  {locationOptions.map((loc) => (
+                    <option key={loc.label} value={loc.label}>
+                      {loc.label} ({loc.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-              <select value={fleetFilter} onChange={(e) => setFleetFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem' }}>
-                <option value="All">All Hardware</option>
-                <option value="With Hardware">With Hardware ({withHardwareCount})</option>
-                <option value="No Hardware">No Hardware ({totalEmployees - withHardwareCount})</option>
-              </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Status</label>
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }}>
+                  <option value="All">All Statuses</option>
+                  <option value="Active">Active</option>
+                  <option value="On Leave">On Leave</option>
+                  <option value="Resigned">Resigned</option>
+                </select>
+              </div>
 
-              <select value={accountTypeFilter} onChange={(e) => setAccountTypeFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem' }} aria-label="Filter by account type">
-                <option value="All">All Accounts</option>
-                <option value="Staff">Staff Only</option>
-                <option value="HOD">HOD Common Slots</option>
-              </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Hardware</label>
+                <select value={fleetFilter} onChange={(e) => setFleetFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }}>
+                  <option value="All">All Staff</option>
+                  <option value="With Hardware">With Hardware ({withHardwareCount})</option>
+                  <option value="No Hardware">No Hardware ({totalEmployees - withHardwareCount})</option>
+                </select>
+              </div>
 
-              <select
-                value={deviceTypeFilter}
-                onChange={(e) => setDeviceTypeFilter(e.target.value)}
-                className="form-select"
-                style={{ height: '36px', fontSize: '0.8rem' }}
-                aria-label="Filter by Device Type"
-              >
-                <option value="All">All Device Types</option>
-                {deviceTypeOptions.map((dt) => (
-                  <option key={dt} value={dt}>
-                    {dt}
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Account Type</label>
+                <select value={accountTypeFilter} onChange={(e) => setAccountTypeFilter(e.target.value)} className="form-select" style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }} aria-label="Filter by account type">
+                  <option value="All">All Accounts</option>
+                  <option value="Staff">Staff Only</option>
+                  <option value="HOD">HOD Common Slots</option>
+                </select>
+              </div>
 
-              {/* <select
-                value={`${sortBy}:${sortOrder}`}
-                onChange={(e) => {
-                  const [field, order] = e.target.value.split(':');
-                  setSortBy(field);
-                  setSortOrder(order);
-                }}
-                className="form-select"
-                style={{ height: '36px', fontSize: '0.8rem' }}
-                aria-label="Sort Employees"
-              >
-                <option value="name:asc">Sort: Name (A–Z)</option>
-                <option value="name:desc">Sort: Name (Z–A)</option>
-                <option value="employeeId:asc">Sort: Emp ID (Asc)</option>
-                <option value="employeeId:desc">Sort: Emp ID (Desc)</option>
-                <option value="department:asc">Sort: Department (A–Z)</option>
-                <option value="hardwareCount:desc">Sort: Hardware (High–Low)</option>
-                <option value="hardwareCount:asc">Sort: Hardware (Low–High)</option>
-              </select> */}
-
-              <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'var(--bg-surface-raised)', padding: '2px', borderRadius: '6px', border: '1px solid var(--border-default)' }}>
-                <button type="button" onClick={() => setViewMode('grid')} className={`btn btn-sm ${viewMode === 'grid' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '0.35rem 0.65rem' }}>
-                  <LayoutGrid size={14} /> Cards
-                </button>
-                <button type="button" onClick={() => setViewMode('table')} className={`btn btn-sm ${viewMode === 'table' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '0.35rem 0.65rem' }}>
-                  <List size={14} /> Table
-                </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Device Type</label>
+                <select
+                  value={deviceTypeFilter}
+                  onChange={(e) => setDeviceTypeFilter(e.target.value)}
+                  className="form-select"
+                  style={{ height: '36px', fontSize: '0.8rem', padding: '0.35rem 2rem 0.35rem 0.65rem' }}
+                  aria-label="Filter by Device Type"
+                >
+                  <option value="All">All Devices</option>
+                  {deviceTypeOptions.map((dt) => (
+                    <option key={dt} value={dt}>
+                      {dt}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>
 
           {/* Employee Directory Display */}
-          {viewMode === 'grid' ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1.25rem' }}>
+          {sortedEmployees.length === 0 ? (
+            <div className="card" style={{ padding: '3rem 1.5rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+              <Users size={36} color="var(--text-faint)" style={{ opacity: 0.6 }} />
+              <div style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>No employees match your filters</div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Try clearing your search term or resetting the dropdown filters.</div>
+              {hasActiveFilters && (
+                <button type="button" onClick={resetAllFilters} className="btn btn-outline btn-sm" style={{ marginTop: '0.35rem' }}>
+                  <RotateCcw size={13} /> <span>Reset All Filters</span>
+                </button>
+              )}
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(305px, 1fr))', gap: '1rem' }}>
               {sortedEmployees.map((emp) => {
                 const assignedAssets = employeeAssetsMap.get(emp._id || emp.employeeId || emp.name) || [];
                 const assignedCount = assignedAssets.length;
                 const isHodSlot = Boolean(emp.isHodAccount || emp.designation === 'Department HOD Account');
                 return (
-                  <div key={emp._id || emp.employeeId} className="card card-hoverable" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderColor: isHodSlot ? 'rgba(139, 92, 246, 0.35)' : undefined }}>
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: isHodSlot ? 'linear-gradient(135deg, #7c3aed, #a855f7)' : 'linear-gradient(135deg, #6366f1, #06b6d4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, flexShrink: 0 }}>
+                  <div
+                    key={emp._id || emp.employeeId}
+                    className="card card-hoverable"
+                    style={{
+                      padding: '1.1rem 1.15rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '0.85rem',
+                      borderColor: isHodSlot ? 'rgba(139, 92, 246, 0.35)' : undefined,
+                      minWidth: 0,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.65rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0 }}>
+                          <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: isHodSlot ? 'linear-gradient(135deg, #7c3aed, #a855f7)' : 'linear-gradient(135deg, #4f46e5, #0284c7)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: '0.95rem', flexShrink: 0 }}>
                             {isHodSlot ? 'H' : (emp.name || 'E').charAt(0).toUpperCase()}
                           </div>
-                          <div>
-                            <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>{emp.name}</h3>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                              <span>{emp.designation || 'Staff'} • {emp.department}</span>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 style={{ fontSize: '0.96rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={emp.name}>
+                              {emp.name}
+                            </h3>
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', marginTop: '2px' }}>
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {emp.designation && emp.designation !== 'N\\A' ? `${emp.designation} • ` : ''}{emp.department}
+                              </span>
                               {isHodSlot && (
                                 <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '0.08rem 0.38rem', borderRadius: '4px', backgroundColor: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed' }}>
-                                  HOD Common Slot
+                                  HOD Slot
                                 </span>
                               )}
                             </div>
                           </div>
                         </div>
-                        <span className={`badge ${emp.status === 'Active' ? 'badge-available' : 'badge-maintenance'}`}>{emp.status || 'Active'}</span>
+                        <span className={`badge ${emp.status === 'Active' ? 'badge-available' : 'badge-maintenance'}`} style={{ flexShrink: 0 }}>
+                          {emp.status || 'Active'}
+                        </span>
                       </div>
 
-                      <div style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}><IdCard size={13} /> ID: <strong style={{ color: 'var(--text-primary)' }}>{emp.employeeId || 'N/A'}</strong></div>
-                        {emp.email && <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}><Mail size={13} /> {emp.email}</div>}
-                        {emp.phone && <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}><Phone size={13} /> {emp.phone}</div>}
-                      </div>
-
-                      <div style={{ marginTop: '0.85rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Assigned Devices:</span>
-                        <span className="badge badge-info">{assignedCount} Devices</span>
+                      <div style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.32rem', fontSize: '0.77rem', color: 'var(--text-muted)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontFamily: 'var(--font-mono)' }}>
+                            <IdCard size={13} />
+                            <strong style={{ color: 'var(--text-primary)' }}>{emp.employeeId || 'N/A'}</strong>
+                          </span>
+                          {emp.location && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem', fontWeight: 600, padding: '0.12rem 0.48rem', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--bg-surface-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border-default)' }}>
+                              <MapPin size={11} /> {emp.location}
+                            </span>
+                          )}
+                        </div>
+                        {emp.email && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                            <Mail size={13} style={{ flexShrink: 0 }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={emp.email}>{emp.email}</span>
+                          </div>
+                        )}
+                        {emp.phone && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <Phone size={13} style={{ flexShrink: 0 }} />
+                            <span>{emp.phone}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div style={{ marginTop: '1rem', display: 'flex', gap: '0.45rem' }}>
-                      <button type="button" onClick={() => setSelectedEmpForAssetList(emp)} className="btn btn-outline btn-xs" style={{ flex: 1 }}>
-                        <Eye size={13} /> View Profile
-                      </button>
-                      <button type="button" onClick={() => setSelectedEmpForId(emp)} className="btn btn-ghost btn-icon btn-xs" title="Edit Profile">
-                        <Edit3 size={14} />
-                      </button>
-                      {!isHodSlot && (
-                        <button type="button" onClick={() => setEmpToDelete(emp)} className="btn btn-ghost btn-icon btn-xs" style={{ color: '#ef4444' }} title="Delete Employee">
-                          <Trash2 size={14} />
+                    <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '0.7rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 500 }}>Assigned Hardware</span>
+                        <span className={`badge ${assignedCount > 0 ? 'badge-info' : ''}`} style={assignedCount === 0 ? { backgroundColor: 'var(--bg-surface-elevated)', color: 'var(--text-muted)', border: '1px solid var(--border-default)' } : undefined}>
+                          {assignedCount} {assignedCount === 1 ? 'Device' : 'Devices'}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.45rem' }}>
+                        <button type="button" onClick={() => setSelectedEmpForAssetList(emp)} className="btn btn-outline btn-xs" style={{ flex: 1 }}>
+                          <Eye size={13} /> <span>View Profile</span>
                         </button>
-                      )}
+                        <button type="button" onClick={() => setSelectedEmpForId(emp)} className="btn btn-ghost btn-icon btn-xs" title="Edit Profile">
+                          <Edit3 size={14} />
+                        </button>
+                        {!isHodSlot && (
+                          <button type="button" onClick={() => setEmpToDelete(emp)} className="btn btn-ghost btn-icon btn-xs" style={{ color: '#ef4444' }} title="Delete Employee">
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <div className="card" style={{ overflow: 'hidden' }}>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '60px', textAlign: 'center', whiteSpace: 'nowrap' }}>Sr. No.</th>
-                    <th onClick={() => handleSort('employeeId')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Employee ID</span>
-                        {getSortIcon('employeeId')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('name')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Staff Name</span>
-                        {getSortIcon('name')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('department')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Department</span>
-                        {getSortIcon('department')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('designation')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Designation</span>
-                        {getSortIcon('designation')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('email')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Email</span>
-                        {getSortIcon('email')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('status')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Status</span>
-                        {getSortIcon('status')}
-                      </div>
-                    </th>
-                    <th onClick={() => handleSort('hardwareCount')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Hardware</span>
-                        {getSortIcon('hardwareCount')}
-                      </div>
-                    </th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedEmployees.map((emp, idx) => {
-                    const assignedAssets = employeeAssetsMap.get(emp._id || emp.employeeId || emp.name) || [];
-                    const isHodSlot = Boolean(emp.isHodAccount || emp.designation === 'Department HOD Account');
-                    return (
-                      <tr key={emp._id || emp.employeeId}>
-                        <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>{idx + 1}</td>
-                        <td><strong style={{ fontFamily: 'monospace' }}>{emp.employeeId || 'N/A'}</strong></td>
-                        <td>
-                          <strong>{emp.name}</strong>
-                          {isHodSlot && (
-                            <span style={{ marginLeft: '0.4rem', fontSize: '0.62rem', fontWeight: 700, padding: '0.08rem 0.35rem', borderRadius: '4px', backgroundColor: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed' }}>
-                              HOD Slot
-                            </span>
-                          )}
-                        </td>
-                        <td>{emp.department}</td>
-                        <td>{emp.designation || 'Staff'}</td>
-                        <td>{emp.email || '—'}</td>
-                        <td><span className={`badge ${emp.status === 'Active' ? 'badge-available' : 'badge-maintenance'}`}>{emp.status || 'Active'}</span></td>
-                        <td><span className="badge badge-info">{assignedAssets.length} Devices</span></td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
-                            <button type="button" onClick={() => setSelectedEmpForAssetList(emp)} className="btn btn-ghost btn-icon btn-xs" title="View Profile"><Eye size={14} /></button>
-                            <button type="button" onClick={() => setSelectedEmpForId(emp)} className="btn btn-ghost btn-icon btn-xs" title="Edit"><Edit3 size={14} /></button>
-                            {!isHodSlot && (
-                              <button type="button" onClick={() => setEmpToDelete(emp)} className="btn btn-ghost btn-icon btn-xs" style={{ color: '#ef4444' }} title="Delete"><Trash2 size={14} /></button>
+            <div className="table-container">
+              <div style={{ overflowX: 'auto' }}>
+                <table className="table-modern" style={{ minWidth: '920px' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: '56px', textAlign: 'center', whiteSpace: 'nowrap' }}>Sr.</th>
+                      <th onClick={() => handleSort('employeeId')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Employee ID</span>
+                          {getSortIcon('employeeId')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('name')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Staff Name</span>
+                          {getSortIcon('name')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('department')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Department</span>
+                          {getSortIcon('department')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('location')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Plant / Location</span>
+                          {getSortIcon('location')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('designation')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Designation</span>
+                          {getSortIcon('designation')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('email')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Email</span>
+                          {getSortIcon('email')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('status')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Status</span>
+                          {getSortIcon('status')}
+                        </div>
+                      </th>
+                      <th onClick={() => handleSort('hardwareCount')} style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <span>Hardware</span>
+                          {getSortIcon('hardwareCount')}
+                        </div>
+                      </th>
+                      <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedEmployees.map((emp, idx) => {
+                      const assignedAssets = employeeAssetsMap.get(emp._id || emp.employeeId || emp.name) || [];
+                      const isHodSlot = Boolean(emp.isHodAccount || emp.designation === 'Department HOD Account');
+                      return (
+                        <tr key={emp._id || emp.employeeId}>
+                          <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>{idx + 1}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}><strong style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{emp.employeeId || 'N/A'}</strong></td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <strong style={{ color: 'var(--text-primary)' }}>{emp.name}</strong>
+                            {isHodSlot && (
+                              <span style={{ marginLeft: '0.4rem', fontSize: '0.62rem', fontWeight: 700, padding: '0.08rem 0.35rem', borderRadius: '4px', backgroundColor: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed' }}>
+                                HOD Slot
+                              </span>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{emp.department}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            {emp.location ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.72rem', fontWeight: 600, padding: '0.12rem 0.48rem', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--bg-surface-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border-default)' }}>
+                                <MapPin size={11} /> {emp.location}
+                              </span>
+                            ) : '—'}
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{emp.designation && emp.designation !== 'N\\A' ? emp.designation : 'Staff'}</td>
+                          <td style={{ maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={emp.email || ''}>{emp.email || '—'}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}><span className={`badge ${emp.status === 'Active' ? 'badge-available' : 'badge-maintenance'}`}>{emp.status || 'Active'}</span></td>
+                          <td style={{ whiteSpace: 'nowrap' }}><span className="badge badge-info">{assignedAssets.length} {assignedAssets.length === 1 ? 'Device' : 'Devices'}</span></td>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'inline-flex', gap: '0.3rem' }}>
+                              <button type="button" onClick={() => setSelectedEmpForAssetList(emp)} className="btn btn-ghost btn-icon btn-xs" title="View Profile"><Eye size={14} /></button>
+                              <button type="button" onClick={() => setSelectedEmpForId(emp)} className="btn btn-ghost btn-icon btn-xs" title="Edit"><Edit3 size={14} /></button>
+                              {!isHodSlot && (
+                                <button type="button" onClick={() => setEmpToDelete(emp)} className="btn btn-ghost btn-icon btn-xs" style={{ color: '#ef4444' }} title="Delete"><Trash2 size={14} /></button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 2. DEPARTMENTS TAB */}
       {type === 'departments' && (

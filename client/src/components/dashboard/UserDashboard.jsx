@@ -43,6 +43,7 @@ export default function UserDashboard({ onRefresh }) {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [myAssets, setMyAssets] = useState([]);
+  const [pendingIssuedAssets, setPendingIssuedAssets] = useState([]);
   const [pendingTransfers, setPendingTransfers] = useState([]);
   const [activityStats, setActivityStats] = useState(null);
   const [acknowledgingTransferId, setAcknowledgingTransferId] = useState(null);
@@ -90,50 +91,17 @@ export default function UserDashboard({ onRefresh }) {
           user?.id ? api.getUserActivity(user.id) : Promise.resolve(null),
         ]);
 
-        if (allAssetsRes.status === 'fulfilled') {
-          const assetsList = allAssetsRes.value?.data || allAssetsRes.value || [];
-          const personalList = [];
-          const commonList = [];
-          const hodDepts = Array.isArray(user?.hodDepartments) ? user.hodDepartments : [];
-          const hodSlotIds = new Set(hodDepts.map((h) => String(h.hodAccountEmployeeId || '')));
-          const hodSlotCodes = new Set(hodDepts.map((h) => cleanVal(h.hodAccountCode)));
-          const hodSlotNames = new Set(hodDepts.map((h) => cleanVal(h.hodAccountName)));
+        const hodDepts = Array.isArray(user?.hodDepartments) ? user.hodDepartments : [];
+        const hodSlotIds = new Set(hodDepts.map((h) => String(h.hodAccountEmployeeId || '')));
+        const hodSlotCodes = new Set(hodDepts.map((h) => cleanVal(h.hodAccountCode)));
+        const hodSlotNames = new Set(hodDepts.map((h) => cleanVal(h.hodAccountName)));
 
-          assetsList.forEach((a) => {
-            const aMail = cleanVal(a.mailId);
-            const aCode = cleanVal(a.empCode);
-            const aUser = cleanVal(a.userName);
-            const aEmpId = a.assignedEmployeeId ? String(a.assignedEmployeeId) : '';
-
-            const isCommon =
-              Boolean(a.isDepartmentCommonAsset) ||
-              (aEmpId && hodSlotIds.has(aEmpId)) ||
-              (aCode && hodSlotCodes.has(aCode)) ||
-              (aUser && hodSlotNames.has(aUser));
-
-            if (isCommon) {
-              commonList.push(a);
-            } else if (
-              (userEmail && aMail === userEmail) ||
-              (userEmpId && aCode === userEmpId) ||
-              (userName && aUser === userName)
-            ) {
-              personalList.push(a);
-            }
-          });
-          setMyAssets(personalList);
-          setCommonAssets(commonList);
-        }
-
+        let matchingTransfers = [];
         if (transfersRes.status === 'fulfilled') {
           const transfersList = transfersRes.value?.data || transfersRes.value || [];
           const activeStatuses = ['Pending', 'Approved', 'Handover Pending', 'Acknowledgement Pending'];
-          const hodDepts = Array.isArray(user?.hodDepartments) ? user.hodDepartments : [];
-          const hodSlotIds = new Set(hodDepts.map((h) => String(h.hodAccountEmployeeId || '')));
-          const hodSlotCodes = new Set(hodDepts.map((h) => cleanVal(h.hodAccountCode)));
-          const hodSlotNames = new Set(hodDepts.map((h) => cleanVal(h.hodAccountName)));
 
-          const matching = transfersList.filter((t) => {
+          matchingTransfers = transfersList.filter((t) => {
             if (!activeStatuses.includes(t.status)) return false;
             const toMail = cleanVal(t.toEmail);
             const toCode = cleanVal(t.toEmpCode);
@@ -153,7 +121,58 @@ export default function UserDashboard({ onRefresh }) {
               (userName && toName === userName)
             );
           });
-          setPendingTransfers(matching);
+          setPendingTransfers(matchingTransfers);
+        }
+
+        if (allAssetsRes.status === 'fulfilled') {
+          const assetsList = allAssetsRes.value?.data || allAssetsRes.value || [];
+          const personalList = [];
+          const commonList = [];
+          const pendingIssued = [];
+          const transferAssetIds = new Set(matchingTransfers.map((t) => String(t.assetId || '')));
+          const transferAssetTags = new Set(
+            matchingTransfers.map((t) => cleanVal(t.assetTag)).filter(Boolean)
+          );
+
+          assetsList.forEach((a) => {
+            const aMail = cleanVal(a.mailId);
+            const aCode = cleanVal(a.empCode);
+            const aUser = cleanVal(a.userName);
+            const aEmpId = a.assignedEmployeeId ? String(a.assignedEmployeeId) : '';
+
+            const isCommon =
+              Boolean(a.isDepartmentCommonAsset) ||
+              (aEmpId && hodSlotIds.has(aEmpId)) ||
+              (aCode && hodSlotCodes.has(aCode)) ||
+              (aUser && hodSlotNames.has(aUser));
+            const isPersonal =
+              !isCommon &&
+              ((userEmail && aMail === userEmail) ||
+                (userEmpId && aCode === userEmpId) ||
+                (userName && aUser === userName));
+
+            if (!isCommon && !isPersonal) return;
+
+            const isCoveredByTransfer =
+              transferAssetIds.has(String(a._id || a.id || '')) ||
+              (a.assetNo && transferAssetTags.has(cleanVal(a.assetNo)));
+
+            if (!a.receiptAcknowledged) {
+              if (!isCoveredByTransfer) {
+                pendingIssued.push({ ...a, _targetScope: isCommon ? 'common' : 'personal' });
+              }
+              return;
+            }
+
+            if (isCommon) {
+              commonList.push(a);
+            } else {
+              personalList.push(a);
+            }
+          });
+          setMyAssets(personalList);
+          setCommonAssets(commonList);
+          setPendingIssuedAssets(pendingIssued);
         }
 
         if (statsRes.status === 'fulfilled' && statsRes.value?.data) {
@@ -200,15 +219,18 @@ export default function UserDashboard({ onRefresh }) {
         notes: `Receipt confirmed by ${user?.name || 'Employee'} on ${new Date().toLocaleDateString('en-GB')}`,
         actorName: user?.name || 'Employee',
       });
-      // Optimistically mark acknowledged and clear any matching pending transfer
-      const markAck = (list) =>
-        list.map((a) =>
-          a._id === asset._id
-            ? { ...a, receiptAcknowledged: true, receiptAcknowledgedAt: new Date().toISOString() }
-            : a
-        );
-      setMyAssets(markAck);
-      setCommonAssets(markAck);
+      const acceptedAsset = {
+        ...asset,
+        receiptAcknowledged: true,
+        receiptAcknowledgedAt: new Date().toISOString(),
+      };
+      // Optimistically move from pending acceptance into accepted assets
+      setPendingIssuedAssets((prev) => prev.filter((a) => a._id !== asset._id));
+      if (asset._targetScope === 'common') {
+        setCommonAssets((prev) => (prev.some((a) => a._id === asset._id) ? prev.map((a) => (a._id === asset._id ? acceptedAsset : a)) : [acceptedAsset, ...prev]));
+      } else {
+        setMyAssets((prev) => (prev.some((a) => a._id === asset._id) ? prev.map((a) => (a._id === asset._id ? acceptedAsset : a)) : [acceptedAsset, ...prev]));
+      }
       setPendingTransfers((prev) =>
         prev.filter(
           (t) =>
@@ -219,7 +241,7 @@ export default function UserDashboard({ onRefresh }) {
       if (res?.alreadyAcknowledged) {
         toast.info(`Receipt for ${asset.assetNo} is already confirmed.`);
       } else {
-        toast.success(`Asset ${asset.assetNo} receipt confirmed!`, 'Receipt Confirmed');
+        toast.success(`Asset ${asset.assetNo} accepted and added to your assets!`, 'Asset Added');
       }
       await loadUserData({ silent: true });
       if (onRefresh) onRefresh();
@@ -328,8 +350,8 @@ export default function UserDashboard({ onRefresh }) {
   const activeTabAssets = assetScopeTab === 'common' && isHodUser ? commonAssets : myAssets;
 
   const unacknowledgedCount = useMemo(
-    () => [...myAssets, ...commonAssets].filter((a) => !a.receiptAcknowledged).length,
-    [myAssets, commonAssets]
+    () => pendingIssuedAssets.length + [...myAssets, ...commonAssets].filter((a) => !a.receiptAcknowledged).length,
+    [pendingIssuedAssets, myAssets, commonAssets]
   );
 
   const myDeviceTypeOptions = useMemo(() => {
@@ -535,6 +557,109 @@ export default function UserDashboard({ onRefresh }) {
                   >
                     <PackageCheck size={14} />
                     <span>{isConfirming ? 'Accepting...' : 'Accept Transfer'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Newly Issued Assets Awaiting Acceptance (not counted in My Assets until accepted) */}
+      {pendingIssuedAssets.length > 0 && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '1.25rem',
+            padding: '1.1rem 1.25rem',
+            backgroundColor: 'rgba(59, 130, 246, 0.05)',
+            borderColor: 'rgba(59, 130, 246, 0.35)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.45rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+              <AlertTriangle size={17} color="var(--primary)" />
+              <h3 style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--primary)', margin: 0 }}>
+                New Issued Assets Awaiting Acceptance ({pendingIssuedAssets.length})
+              </h3>
+            </div>
+            <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+              Not counted in My Assets until you accept
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.65rem' }}>
+            {pendingIssuedAssets.map((asset, idx) => {
+              const isConfirming = acknowledgingAssetId === asset._id;
+              return (
+                <div
+                  key={asset._id || idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    padding: '0.8rem 1rem',
+                    backgroundColor: 'var(--bg-surface)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--border-default)',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span
+                        className="font-mono"
+                        style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          padding: '0.12rem 0.45rem',
+                          borderRadius: 'var(--radius-xs)',
+                          backgroundColor: 'var(--primary-light)',
+                          color: 'var(--primary)',
+                        }}
+                      >
+                        {asset.assetNo || asset.sr}
+                      </span>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {asset.make} {asset.model}
+                      </span>
+                      <span className="badge badge-info">{asset.deviceType || 'Hardware'}</span>
+                      {asset._targetScope === 'common' && (
+                        <span
+                          className="badge"
+                          style={{
+                            backgroundColor: 'rgba(139, 92, 246, 0.14)',
+                            color: '#7c3aed',
+                            border: '1px solid rgba(139, 92, 246, 0.25)',
+                          }}
+                        >
+                          Common • {asset.commonAssetDepartment || asset.department || 'Dept'}
+                        </span>
+                      )}
+                      <span className="badge badge-warning">Pending Acceptance</span>
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                      S/N: <span className="font-mono">{asset.sr || 'N/A'}</span>
+                      {asset.department ? ` • ${asset.department}` : ''}
+                      {asset.plant ? ` • ${asset.plant}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ backgroundColor: '#16a34a', borderColor: '#16a34a' }}
+                    disabled={isConfirming}
+                    onClick={() => handleAcknowledgeAsset(asset)}
+                  >
+                    <CheckCircle2 size={14} />
+                    <span>
+                      {isConfirming
+                        ? 'Accepting...'
+                        : asset._targetScope === 'common'
+                        ? 'Accept & Add to Common Assets'
+                        : 'Accept & Add to My Assets'}
+                    </span>
                   </button>
                 </div>
               );

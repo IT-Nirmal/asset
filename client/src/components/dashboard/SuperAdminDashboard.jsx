@@ -15,7 +15,6 @@ import {
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeIST } from '../../utils/date';
-import PlantComparisonPanel from './PlantComparisonPanel';
 import CountUp from '../common/CountUp';
 
 const ROLE_BADGE_MAP = {
@@ -187,9 +186,6 @@ export default function SuperAdminDashboard({ stats, onNavigate, modeSwitcher })
           </div>
         </div>
       </div>
-
-      {/* Live Multi-Plant Comparison (Super Admin — All Plants view) */}
-      <PlantComparisonPanel />
 
       {/* Security & System Health KPI Cards */}
       <div className="dash-kpi-grid">

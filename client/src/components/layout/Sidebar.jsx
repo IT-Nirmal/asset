@@ -89,7 +89,7 @@ export default function Sidebar({
           title: 'User & Employee Workspaces',
           items: [
             { id: 'org-employees', label: 'All Users & Workstations', icon: Users, count: employeesCount || stats?.totalEmployees },
-            { id: 'employee-self-service', label: 'My Assigned Assets (Staff)', icon: Laptop },
+            { id: 'employee-self-service', label: 'My Assigned Assets', icon: Laptop },
             { id: 'asset-assign', label: 'Allocate Workstation Bundle', icon: UserCheck, isAction: true },
             { id: 'asset-transfer', label: 'User-to-User Transfer', icon: ArrowRightLeft },
             { id: 'asset-return', label: 'Offboarding & Return', icon: Undo2 },
@@ -125,13 +125,13 @@ export default function Sidebar({
             { id: 'org-vendors', label: 'Vendors & OEM Suppliers', icon: Truck },
           ],
         },
-        {
+       /* {
           title: 'Software & Digital Licenses',
           items: [
             { id: 'software-inventory', label: 'Software Portfolio', icon: Layers },
             { id: 'software-licenses', label: 'SAM License Keys', icon: KeyRound },
           ],
-        },
+        },*/
         {
           title: 'Compliance & Administration',
           items: [

@@ -27,12 +27,8 @@ import {
 // ==========================================
 
 export const COMPANY_DEPARTMENTS = [
-  'Vitromed Baisgodam 3rd Floor',
-  'Vitromed Baisgodam 2nd Floor',
   'Accounts',
   'Production',
-  'Vitromed Baisgodam 1st Floor',
-  'JPPL',
   'Quality Lab',
   'HRD',
   'ETO & Dispatch',
@@ -67,7 +63,7 @@ export const getDepartments = async (req, res) => {
           const name = COMPANY_DEPARTMENTS[i];
           await Department.findOneAndUpdate(
             { site: DEFAULT_SITE, name },
-            { site: DEFAULT_SITE, name, code: `DEPT-${String(i + 1).padStart(2, '0')}`, location: 'Vitromed' },
+            { site: DEFAULT_SITE, name, code: `DEPT-${String(i + 1).padStart(2, '0')}`, location: 'Vitromed BG' },
             { upsert: true }
           );
         }
@@ -107,7 +103,7 @@ export const createDepartment = async (req, res) => {
     const targetSite = resolveWriteSite(req, site);
     const cleanName = normalizeDepartmentName(name);
     const cleanCode = code?.trim() || `DEPT-${Math.floor(100 + Math.random() * 900)}`;
-    const defaultLoc = targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed';
+    const defaultLoc = targetSite === 'Sitapura' ? 'Sitapura' : 'Vitromed BG';
     const dept = await Department.findOneAndUpdate(
       { site: targetSite, name: cleanName },
       { site: targetSite, name: cleanName, manager: manager || 'Head of Department', location: location || defaultLoc, code: cleanCode },
@@ -245,7 +241,7 @@ export const getLocations = async (req, res) => {
     const scope = resolveActiveSiteFilter(req);
     const shouldCheckDefaultSeed = scope.mode === 'all' || scope.site === DEFAULT_SITE;
     if (shouldCheckDefaultSeed && !locationsEnsured) {
-      const defaultPlants = ['Vitromed', 'Biotech'];
+      const defaultPlants = ['Vitromed BG', 'Biotech'];
       for (const p of defaultPlants) {
         const exists = await Location.findOne({ site: DEFAULT_SITE, name: p });
         if (!exists) {

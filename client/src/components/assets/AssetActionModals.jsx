@@ -70,12 +70,20 @@ export function AssignModal({ asset, employees = [], departments = [], locations
     if (mode === "select") {
       const emp = employees.find((e) => e.employeeId === selectedEmpId || e._id === selectedEmpId);
       if (!emp) return toast.error("Please select an employee");
-      target = { name: emp.name, empCode: emp.employeeId, email: emp.email, dept: emp.department, plant: emp.location || "Vitromed" };
+      target = {
+        assignedEmployeeId: emp._id || emp.id || null,
+        name: emp.name,
+        empCode: emp.employeeId,
+        email: emp.email,
+        dept: emp.department,
+        plant: emp.location || "Vitromed",
+      };
     }
 
     setLoading(true);
     try {
       const res = await api.assignAsset(asset._id, {
+        assignedEmployeeId: target.assignedEmployeeId || null,
         userName: target.name,
         empCode: target.empCode,
         mailId: target.email,
@@ -323,6 +331,10 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
     ramSize: asset.ramSize || "",
     storage: asset.storage || "",
     storageType: asset.storageType || "",
+    hddType: asset.specifications?.hddType || "",
+    storageCapacity: asset.specifications?.storageCapacity || "",
+    storageInterface: asset.specifications?.storageInterface || "",
+    storageFormFactor: asset.specifications?.storageFormFactor || "",
     graphics: asset.graphics || "",
     monitorDetails: asset.monitorDetails || "",
     monitorSerialNo: asset.monitorSerialNo || "",
@@ -373,15 +385,21 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
     loginPassword: asset.loginPassword || "",
     vncPassword: asset.vncPassword || "",
 
-    // 5. Procurement, Billing & Warranty
-    billNo: asset.billNo || "",
-    billDate: asset.billDate ? (asset.billDate.includes('T') ? asset.billDate.split('T')[0] : asset.billDate) : "",
+    // 5. Procurement, Billing & Warranty (mapped to canonical Asset DB fields with legacy fallbacks)
+    inwardNumber: asset.inwardNumber || "",
+    billNo: asset.billNo || asset.invoiceNumber || "",
+    billDate: (() => {
+      const raw = asset.purchaseDate || asset.billCopyDate || asset.billDate || "";
+      if (!raw) return "";
+      const s = typeof raw === "string" ? raw : new Date(raw).toISOString();
+      return s.includes("T") ? s.split("T")[0] : s;
+    })(),
     billCopyDate: asset.billCopyDate || "",
     invoiceImage: asset.invoiceImage || "",
-    warranty: asset.warranty || "",
-    vendor: asset.vendor || "",
-    poNumber: asset.poNumber || "",
-    purchaseCost: asset.purchaseCost || "",
+    warranty: asset.warrantyDetails || asset.warranty || "",
+    vendor: asset.vendorName || asset.vendor || "",
+    poNumber: asset.po || asset.poNumber || "",
+    purchaseCost: asset.purchasePrice ?? asset.purchaseCost ?? "",
     remarks: asset.remarks || "",
     pairedWithAssetId: asset.specifications?.pairedWithAssetId || "",
     pairedWithAssetNo: asset.specifications?.pairedWithAssetNo || "",
@@ -416,8 +434,20 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
     try {
       const payload = {
         ...form,
+        billNo: form.billNo,
+        purchaseDate: form.billDate || null,
+        billCopyDate: form.billDate || form.billCopyDate || "",
+        warrantyDetails: form.warranty,
+        vendorName: form.vendor,
+        po: form.poNumber,
+        purchasePrice: form.purchaseCost === "" || form.purchaseCost === null ? 0 : Number(form.purchaseCost) || 0,
         actorName: user?.name || "IT Admin",
       };
+      delete payload.billDate;
+      delete payload.warranty;
+      delete payload.vendor;
+      delete payload.poNumber;
+      delete payload.purchaseCost;
       if (isPrinter) {
         payload.storage = form.tonerCartridge || form.storage;
         payload.specifications = {
@@ -429,6 +459,26 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
           drumFuserUnit: form.drumFuserUnit || "",
           connectivity: form.printerConnectivity || asset.specifications?.connectivity || "",
           printerAccessories: form.accessories || "",
+        };
+      }
+      const editDt = (form.deviceType || "").trim().toLowerCase();
+      if (editDt === "hdd" || editDt.includes("hdd")) {
+        payload.processor = form.hddType ? `${form.hddType} HDD` : form.processor || "HDD";
+        payload.storage = [form.storageCapacity, form.storageInterface, form.storageFormFactor].filter(Boolean).join(" • ") || form.storage;
+        payload.specifications = {
+          ...(asset.specifications || {}),
+          hddType: form.hddType || "",
+          storageCapacity: form.storageCapacity || "",
+          storageInterface: form.storageInterface || "",
+          storageFormFactor: form.storageFormFactor || "",
+        };
+      } else if (editDt === "ssd" || editDt.includes("ssd")) {
+        payload.processor = "SSD";
+        payload.storage = [form.storageCapacity, form.storageInterface].filter(Boolean).join(" • ") || form.storage;
+        payload.specifications = {
+          ...(asset.specifications || {}),
+          storageCapacity: form.storageCapacity || "",
+          storageInterface: form.storageInterface || "",
         };
       }
       const res = await api.updateAsset(asset._id, payload);
@@ -472,6 +522,8 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
     dt.includes('webcam') ||
     dt.includes('drive') ||
     dt.includes('storage') ||
+    dt.includes('hdd') ||
+    dt.includes('ssd') ||
     cat === 'other' ||
     cat === 'other hardware';
   const isPower = (isPdu || isBattery || isBatteryRack || isUps || isStabilizer || isBiometric || cat === 'power' || cat === 'power & infrastructure') && !isAdapterOrPeripheral;
@@ -1235,40 +1287,136 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
               {isAdapterOrPeripheral && (
                 <div style={{ padding: "0.85rem", backgroundColor: "var(--bg-surface-raised, #f8fafc)", borderRadius: "8px", border: "1px solid var(--border-subtle, #e2e8f0)" }}>
                   <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#94a3b8", display: "block", marginBottom: "0.6rem" }}>
-                    Adapter, Charger & Hardware Specifications
+                    {dt.includes('hdd') ? 'HDD Storage Part Specifications' : dt.includes('ssd') ? 'SSD Storage Part Specifications' : 'Adapter, Charger & Hardware Specifications'}
                   </span>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
-                    <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-                      <label className="form-label">Hardware Specifications & Power/Signal Rating</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 65W USB-C PD 3.0 / 19.5V 3.33A / 1080p 60Hz Active Converter"
-                        value={form.processor}
-                        onChange={(e) => handleChange("processor", e.target.value)}
-                        className="form-control"
-                      />
+                  {dt.includes('hdd') ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
+                      <div className="form-group">
+                        <label className="form-label">HDD Type</label>
+                        <select
+                          value={form.hddType}
+                          onChange={(e) => handleChange("hddType", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select HDD Type --</option>
+                          <option value="Desktop">Desktop</option>
+                          <option value="Surveillance">Surveillance</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Capacity</label>
+                        <select
+                          value={form.storageCapacity}
+                          onChange={(e) => handleChange("storageCapacity", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Capacity --</option>
+                          <option value="500 GB">500 GB</option>
+                          <option value="1 TB">1 TB</option>
+                          <option value="2 TB">2 TB</option>
+                          <option value="4 TB">4 TB</option>
+                          <option value="6 TB">6 TB</option>
+                          <option value="8 TB">8 TB</option>
+                          <option value="10 TB">10 TB</option>
+                          <option value="12 TB">12 TB</option>
+                          <option value="16 TB">16 TB</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Interface</label>
+                        <select
+                          value={form.storageInterface}
+                          onChange={(e) => handleChange("storageInterface", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Interface --</option>
+                          <option value="SATA III (6 Gb/s)">SATA III (6 Gb/s)</option>
+                          <option value="SAS">SAS</option>
+                          <option value="USB External">USB External</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Form Factor / RPM</label>
+                        <select
+                          value={form.storageFormFactor}
+                          onChange={(e) => handleChange("storageFormFactor", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Form Factor --</option>
+                          <option value='3.5" (7200 RPM)'>3.5" (7200 RPM)</option>
+                          <option value='3.5" (5400 RPM)'>3.5" (5400 RPM)</option>
+                          <option value='3.5" (5900 RPM)'>3.5" (5900 RPM)</option>
+                          <option value='2.5" (5400 RPM)'>2.5" (5400 RPM)</option>
+                        </select>
+                      </div>
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Connectivity, Ports & Connector Type</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. USB Type-C, 4.5mm Blue Pin, 7.4mm Barrel, DC Jack 5.5x2.1mm"
-                        value={form.storage}
-                        onChange={(e) => handleChange("storage", e.target.value)}
-                        className="form-control"
-                      />
+                  ) : dt.includes('ssd') ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
+                      <div className="form-group">
+                        <label className="form-label">Capacity</label>
+                        <select
+                          value={form.storageCapacity}
+                          onChange={(e) => handleChange("storageCapacity", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Capacity --</option>
+                          <option value="128 GB">128 GB</option>
+                          <option value="256 GB">256 GB</option>
+                          <option value="512 GB">512 GB</option>
+                          <option value="1 TB">1 TB</option>
+                          <option value="2 TB">2 TB</option>
+                          <option value="4 TB">4 TB</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Interface / Form Factor</label>
+                        <select
+                          value={form.storageInterface}
+                          onChange={(e) => handleChange("storageInterface", e.target.value)}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Interface --</option>
+                          <option value="NVMe M.2 (PCIe Gen 3/4)">NVMe M.2 (PCIe Gen 3/4)</option>
+                          <option value='2.5" SATA III SSD'>2.5" SATA III SSD</option>
+                          <option value="M.2 SATA SSD">M.2 SATA SSD</option>
+                          <option value="External USB-C SSD">External USB-C SSD</option>
+                        </select>
+                      </div>
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Included Accessories & Cables</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 3-Pin AC Power Cord, Cloverleaf Cable, Carrying Pouch"
-                        value={form.accessories}
-                        onChange={(e) => handleChange("accessories", e.target.value)}
-                        className="form-control"
-                      />
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
+                      <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                        <label className="form-label">Hardware Specifications & Power/Signal Rating</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 65W USB-C PD 3.0 / 19.5V 3.33A / 1080p 60Hz Active Converter"
+                          value={form.processor}
+                          onChange={(e) => handleChange("processor", e.target.value)}
+                          className="form-control"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Connectivity, Ports & Connector Type</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. USB Type-C, 4.5mm Blue Pin, 7.4mm Barrel, DC Jack 5.5x2.1mm"
+                          value={form.storage}
+                          onChange={(e) => handleChange("storage", e.target.value)}
+                          className="form-control"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Included Accessories & Cables</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 3-Pin AC Power Cord, Cloverleaf Cable, Carrying Pouch"
+                          value={form.accessories}
+                          onChange={(e) => handleChange("accessories", e.target.value)}
+                          className="form-control"
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -1752,6 +1900,25 @@ export function EditAssetModal({ asset, assets = [], employees = [], departments
           {/* TAB 5: PROCUREMENT, BILLING & WARRANTY */}
           {activeTab === "procurement" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              {form.inwardNumber && (
+                <div
+                  style={{
+                    padding: "0.55rem 0.8rem",
+                    backgroundColor: "var(--primary-light)",
+                    border: "1px solid var(--status-assigned-border)",
+                    borderRadius: "6px",
+                    fontSize: "0.78rem",
+                    color: "var(--primary)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.5rem",
+                  }}
+                >
+                  <span>Linked to Inward Register entry: <strong style={{ fontFamily: "monospace" }}>{form.inwardNumber}</strong></span>
+                  <span style={{ fontSize: "0.7rem", opacity: 0.85 }}>Auto-synced</span>
+                </div>
+              )}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
                 <div className="form-group">
                   <label className="form-label">Invoice / Bill Copy Number</label>

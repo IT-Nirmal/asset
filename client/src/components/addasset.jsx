@@ -77,8 +77,8 @@ const ASSET_CATEGORIES = [
     name: 'CCTV & Surveillance',
     icon: Video,
     badgeColor: '#06b6d4',
-    defaultType: 'IP Camera',
-    types: ['IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'PoE Switch', 'Surveillance HDD', 'CCTV Power Supply / SMPS', 'CCTV Monitor', 'Other'],
+    defaultType: 'CCTV IP Camera',
+    types: ['CCTV IP Camera', 'CCTV HD Camera', 'NVR', 'DVR', 'PoE Switch', 'Surveillance HDD', 'CCTV Power Supply / SMPS', 'CCTV Monitor', 'Other'],
     popularMakes: ['Hikvision', 'CP Plus', 'Dahua', 'Western Digital (Purple)', 'Seagate (SkyHawk)', 'TP-Link', 'Honeywell', 'Other'],
   },
   {
@@ -151,6 +151,8 @@ const ASSET_CATEGORIES = [
       'Mouse',
       'Keyboard',
       'Headphone',
+      'HDD',
+      'SSD',
       'Power Adapter / Charger',
       'Display / Video Adapter',
       'USB-C Hub / Multiport Adapter',
@@ -159,11 +161,13 @@ const ASSET_CATEGORIES = [
       'Projector',
       'Other',
     ],
-    popularMakes: ['Logitech', 'Dell', 'HP', 'Lenovo', 'Fingers', 'Samsung', 'Zebronics', 'Portronics', 'Belkin', 'UGREEN', 'Seagate', 'Western Digital', 'Generic', 'Other'],
+    popularMakes: ['Logitech', 'Dell', 'HP', 'Lenovo', 'Fingers', 'Samsung', 'Zebronics', 'Portronics', 'Belkin', 'UGREEN', 'Seagate', 'Western Digital', 'Toshiba', 'Crucial', 'Kingston', 'Generic', 'Other'],
     popularMakesByDeviceType: {
       'Mouse': ['Logitech', 'Dell', 'HP', 'Lenovo', 'Zebronics', 'Portronics', 'Generic', 'Other'],
       'Keyboard': ['Logitech', 'Dell', 'HP', 'Lenovo', 'Zebronics', 'Portronics', 'Generic', 'Other'],
       'Headphone': ['Fingers', 'Logitech', 'Samsung', 'Jabra', 'Dell', 'HP', 'Zebronics', 'Generic', 'Other'],
+      'HDD': ['Western Digital', 'Seagate', 'Toshiba', 'Hitachi / HGST', 'Other'],
+      'SSD': ['Samsung', 'Western Digital', 'Crucial', 'Kingston', 'SanDisk', 'Kioxia', 'Intel', 'Consistent', 'Other'],
       'Power Adapter / Charger': ['Dell', 'HP', 'Lenovo', 'Apple', 'Asus', 'Acer', 'Quantum', 'Fingers', 'Portronics', 'Other'],
       'Display / Video Adapter': ['Honeywell', 'Targus', 'Portronics', 'Belkin', 'UGREEN', 'TP-Link', 'Quantum', 'Other'],
       'USB-C Hub / Multiport Adapter': ['Anker', 'Belkin', 'UGREEN', 'Honeywell', 'Portronics', 'Targus', 'Lenovo', 'Other'],
@@ -392,6 +396,10 @@ export default function Addasset({
     cctvHddCapacity: '',
 
     // Other Hardware Specifics
+    hddType: '', // 'Desktop' | 'Surveillance'
+    storageCapacity: '',
+    storageInterface: '',
+    storageFormFactor: '',
     deviceSpecs: '',
     connectivityPorts: '',
     peripheralsList: [],
@@ -625,9 +633,7 @@ export default function Addasset({
 
     setSubmitting(true);
     const finalMake = formData.make === 'Other' ? formData.customMake : formData.make;
-    const finalSr = isNAOrDummy(formData.sr)
-      ? (formData.assetNo ? `SR-${formData.assetNo}` : `SR-AST-${Date.now().toString().slice(-6)}`)
-      : formData.sr.trim();
+    const finalSr = isNAOrDummy(formData.sr) ? 'N/A' : formData.sr.trim();
 
     // Build payload according to selected asset type
     const payload = {
@@ -788,9 +794,21 @@ export default function Addasset({
       payload.loginPassword = '';
       payload.antivirus = '';
       payload.accessories = formData.accessories || '';
-      payload.processor = formData.deviceSpecs || formData.deviceType || 'Peripheral';
-      payload.storage = formData.connectivityPorts || 'Standard I/O';
-      payload.osVersion = formData.connectivityPorts || '';
+      if (formData.deviceType === 'HDD') {
+        payload.processor = formData.hddType ? `${formData.hddType} HDD` : 'HDD';
+        payload.storage = [formData.storageCapacity, formData.storageInterface, formData.storageFormFactor].filter(Boolean).join(' • ') || 'HDD';
+        payload.osVersion = formData.storageInterface || '';
+        payload.remarks = `[HDD - ${formData.hddType || 'General'}] ${[formData.storageCapacity, formData.storageInterface, formData.storageFormFactor].filter(Boolean).join(', ')}. ${formData.remarks}`.trim();
+      } else if (formData.deviceType === 'SSD') {
+        payload.processor = 'SSD';
+        payload.storage = [formData.storageCapacity, formData.storageInterface, formData.deviceSpecs].filter(Boolean).join(' • ') || 'SSD';
+        payload.osVersion = formData.storageInterface || '';
+        payload.remarks = `[SSD] ${[formData.storageCapacity, formData.storageInterface, formData.deviceSpecs].filter(Boolean).join(', ')}. ${formData.remarks}`.trim();
+      } else {
+        payload.processor = formData.deviceSpecs || formData.deviceType || 'Peripheral';
+        payload.storage = formData.connectivityPorts || 'Standard I/O';
+        payload.osVersion = formData.connectivityPorts || '';
+      }
     }
 
     payload.specifications = {
@@ -826,6 +844,10 @@ export default function Addasset({
       backupRuntime: formData.backupRuntime,
       pduOutlets: formData.pduOutlets,
       biometricSensor: formData.biometricSensor,
+      hddType: formData.hddType,
+      storageCapacity: formData.storageCapacity,
+      storageInterface: formData.storageInterface,
+      storageFormFactor: formData.storageFormFactor,
       deviceSpecs: formData.deviceSpecs,
       connectivityPorts: formData.connectivityPorts,
       ...(formData.pairedWithAssetId ? { pairedWithAssetId: formData.pairedWithAssetId } : {}),
@@ -843,7 +865,7 @@ export default function Addasset({
           const itemTag = calculateNextAssetTag(i);
           let itemSr = serials[i];
           if (!itemSr || isNAOrDummy(itemSr)) {
-            itemSr = formData.sr && !isNAOrDummy(formData.sr) ? `${formData.sr.trim()}-${i + 1}` : `SR-${itemTag}`;
+            itemSr = formData.sr && !isNAOrDummy(formData.sr) ? `${formData.sr.trim()}-${i + 1}` : 'N/A';
           }
           const itemPayload = {
             ...payload,
@@ -939,6 +961,10 @@ export default function Addasset({
       cctvStorageBays: '',
       cctvPoePorts: '',
       cctvHddCapacity: '',
+      hddType: '',
+      storageCapacity: '',
+      storageInterface: '',
+      storageFormFactor: '',
       deviceSpecs: '',
       connectivityPorts: '',
       billNo: '',
@@ -958,7 +984,7 @@ export default function Addasset({
 
   const INWARD_STEPS = [
     { id: 1, title: 'Identity & Placement', short: 'Identity', done: Boolean(formData.make && formData.model.trim() && formData.sr.trim()) },
-    { id: 2, title: 'Technical Specs', short: 'Specs', done: Boolean(formData.processor || formData.serverCpu || formData.portConfig || formData.printTechnology || formData.screenSize || formData.upsCapacity || formData.deviceSpecs || formData.connectivityPorts) },
+    { id: 2, title: 'Technical Specs', short: 'Specs', done: Boolean(formData.processor || formData.serverCpu || formData.portConfig || formData.printTechnology || formData.screenSize || formData.upsCapacity || formData.hddType || formData.storageCapacity || formData.storageInterface || formData.deviceSpecs || formData.connectivityPorts) },
     { id: 3, title: 'Status & Custody', short: 'Custody', done: formData.status !== 'Assigned' || (formData.userName && formData.userName !== 'Unassigned') },
     { id: 4, title: 'Procurement & Bill', short: 'Invoice', done: Boolean(formData.billNo || formData.vendorName || formData.warrantyDetails || imagePreview) },
   ];
@@ -2943,7 +2969,7 @@ export default function Addasset({
             {/* DYNAMIC FIELDS FOR CCTV & SURVEILLANCE */}
             {activeCategory === 'cctv' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                {(formData.deviceType === 'IP Camera' || formData.deviceType === 'CCTV Camera' || !['NVR', 'DVR', 'PoE Switch', 'Surveillance HDD', 'CCTV Monitor'].includes(formData.deviceType)) && (
+                {(formData.deviceType === 'CCTV IP Camera' || formData.deviceType === 'CCTV HD Camera' || !['NVR', 'DVR', 'PoE Switch', 'Surveillance HDD', 'CCTV Monitor'].includes(formData.deviceType)) && (
                   <>
                     <div className="form-group">
                       <label className="form-label">Sensor Resolution</label>
@@ -3159,61 +3185,182 @@ export default function Addasset({
             {/* DYNAMIC FIELDS FOR OTHER HARDWARE */}
             {activeCategory === 'other' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">
-                    {['Mouse', 'Keyboard', 'Headphone'].includes(formData.deviceType) ? 'Key Specs / Sensor / Mic' : 'Hardware Specifications & Features'}
-                  </label>
-                  <input
-                    type="text"
-                    name="deviceSpecs"
-                    placeholder={
-                      formData.deviceType === 'Mouse'
-                        ? 'e.g. Optical 1000 DPI, 3-Button Scroll'
-                        : formData.deviceType === 'Keyboard'
-                        ? 'e.g. Full-Size Spill-Resistant Membrane'
-                        : formData.deviceType === 'Headphone'
-                        ? 'e.g. Over-Ear Wired Headset with Noise-Cancelling Mic'
-                        : formData.deviceType?.toLowerCase().includes('adapter') || formData.deviceType?.toLowerCase().includes('charger')
-                        ? 'e.g. 65W USB-C Power Delivery 3.0 / 19.5V 3.33A'
-                        : 'e.g. Specs, capacity, interface standards'
-                    }
-                    value={formData.deviceSpecs}
-                    onChange={handleChange}
-                    className="form-control"
-                  />
-                </div>
+                {formData.deviceType === 'HDD' ? (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">HDD Type <span style={{ color: '#f87171' }}>*</span></label>
+                      <select
+                        name="hddType"
+                        value={formData.hddType}
+                        onChange={handleChange}
+                        className="form-select"
+                        required
+                      >
+                        <option value="">-- Select HDD Type --</option>
+                        <option value="Desktop">Desktop</option>
+                        <option value="Surveillance">Surveillance</option>
+                      </select>
+                    </div>
 
-                <div className="form-group">
-                  <label className="form-label">Connectivity / Interface</label>
-                  {['Mouse', 'Keyboard', 'Headphone'].includes(formData.deviceType) ? (
-                    <select
-                      name="connectivityPorts"
-                      value={formData.connectivityPorts}
-                      onChange={handleChange}
-                      className="form-select"
-                    >
-                      <option value="">-- Select Interface --</option>
-                      <option value="USB Wired">USB Wired</option>
-                      <option value="Wireless (2.4GHz Dongle)">Wireless (2.4GHz Dongle)</option>
-                      <option value="Bluetooth">Bluetooth Wireless</option>
-                      <option value="3.5mm Audio Jack">3.5mm Audio Jack</option>
-                      <option value="USB-C">USB Type-C</option>
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      name="connectivityPorts"
-                      placeholder={
-                        formData.deviceType?.toLowerCase().includes('adapter') || formData.deviceType?.toLowerCase().includes('charger')
-                          ? 'e.g. USB Type-C, 4.5mm Blue Pin, 7.4mm Barrel'
-                          : 'e.g. USB-C 3.2, HDMI 2.0, DisplayPort 1.4'
-                      }
-                      value={formData.connectivityPorts}
-                      onChange={handleChange}
-                      className="form-control"
-                    />
-                  )}
-                </div>
+                    <div className="form-group">
+                      <label className="form-label">Capacity</label>
+                      <select
+                        name="storageCapacity"
+                        value={formData.storageCapacity}
+                        onChange={handleChange}
+                        className="form-select"
+                      >
+                        <option value="">-- Select Capacity --</option>
+                        <option value="500 GB">500 GB</option>
+                        <option value="1 TB">1 TB</option>
+                        <option value="2 TB">2 TB</option>
+                        <option value="4 TB">4 TB</option>
+                        <option value="6 TB">6 TB</option>
+                        <option value="8 TB">8 TB</option>
+                        <option value="10 TB">10 TB</option>
+                        <option value="12 TB">12 TB</option>
+                        <option value="16 TB">16 TB</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Interface</label>
+                      <select
+                        name="storageInterface"
+                        value={formData.storageInterface}
+                        onChange={handleChange}
+                        className="form-select"
+                      >
+                        <option value="">-- Select Interface --</option>
+                        <option value="SATA III (6 Gb/s)">SATA III (6 Gb/s)</option>
+                        <option value="SAS">SAS</option>
+                        <option value="USB External">USB External</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Form Factor / RPM</label>
+                      <select
+                        name="storageFormFactor"
+                        value={formData.storageFormFactor}
+                        onChange={handleChange}
+                        className="form-select"
+                      >
+                        <option value="">-- Select Form Factor / RPM --</option>
+                        <option value='3.5" (7200 RPM)'>3.5" (7200 RPM)</option>
+                        <option value='3.5" (5400 RPM)'>3.5" (5400 RPM)</option>
+                        <option value='3.5" (5900 RPM)'>3.5" (5900 RPM)</option>
+                        <option value='2.5" (5400 RPM)'>2.5" (5400 RPM)</option>
+                      </select>
+                    </div>
+                  </>
+                ) : formData.deviceType === 'SSD' ? (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">Capacity</label>
+                      <select
+                        name="storageCapacity"
+                        value={formData.storageCapacity}
+                        onChange={handleChange}
+                        className="form-select"
+                      >
+                        <option value="">-- Select Capacity --</option>
+                        <option value="128 GB">128 GB</option>
+                        <option value="256 GB">256 GB</option>
+                        <option value="512 GB">512 GB</option>
+                        <option value="1 TB">1 TB</option>
+                        <option value="2 TB">2 TB</option>
+                        <option value="4 TB">4 TB</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Interface / Form Factor</label>
+                      <select
+                        name="storageInterface"
+                        value={formData.storageInterface}
+                        onChange={handleChange}
+                        className="form-select"
+                      >
+                        <option value="">-- Select Interface --</option>
+                        <option value="NVMe M.2 (PCIe Gen 3/4)">NVMe M.2 (PCIe Gen 3/4)</option>
+                        <option value='2.5" SATA III SSD'>2.5" SATA III SSD</option>
+                        <option value="M.2 SATA SSD">M.2 SATA SSD</option>
+                        <option value="External USB-C SSD">External USB-C SSD</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Specs / Speed / Notes</label>
+                      <input
+                        type="text"
+                        name="deviceSpecs"
+                        placeholder="e.g. PCIe Gen 4, 3500 MB/s Read, DRAM Cache"
+                        value={formData.deviceSpecs}
+                        onChange={handleChange}
+                        className="form-control"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">
+                        {['Mouse', 'Keyboard', 'Headphone'].includes(formData.deviceType) ? 'Key Specs / Sensor / Mic' : 'Hardware Specifications & Features'}
+                      </label>
+                      <input
+                        type="text"
+                        name="deviceSpecs"
+                        placeholder={
+                          formData.deviceType === 'Mouse'
+                            ? 'e.g. Optical 1000 DPI, 3-Button Scroll'
+                            : formData.deviceType === 'Keyboard'
+                            ? 'e.g. Full-Size Spill-Resistant Membrane'
+                            : formData.deviceType === 'Headphone'
+                            ? 'e.g. Over-Ear Wired Headset with Noise-Cancelling Mic'
+                            : formData.deviceType?.toLowerCase().includes('adapter') || formData.deviceType?.toLowerCase().includes('charger')
+                            ? 'e.g. 65W USB-C Power Delivery 3.0 / 19.5V 3.33A'
+                            : 'e.g. Specs, capacity, interface standards'
+                        }
+                        value={formData.deviceSpecs}
+                        onChange={handleChange}
+                        className="form-control"
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">Connectivity / Interface</label>
+                      {['Mouse', 'Keyboard', 'Headphone'].includes(formData.deviceType) ? (
+                        <select
+                          name="connectivityPorts"
+                          value={formData.connectivityPorts}
+                          onChange={handleChange}
+                          className="form-select"
+                        >
+                          <option value="">-- Select Interface --</option>
+                          <option value="USB Wired">USB Wired</option>
+                          <option value="Wireless (2.4GHz Dongle)">Wireless (2.4GHz Dongle)</option>
+                          <option value="Bluetooth">Bluetooth Wireless</option>
+                          <option value="3.5mm Audio Jack">3.5mm Audio Jack</option>
+                          <option value="USB-C">USB Type-C</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          name="connectivityPorts"
+                          placeholder={
+                            formData.deviceType?.toLowerCase().includes('adapter') || formData.deviceType?.toLowerCase().includes('charger')
+                              ? 'e.g. USB Type-C, 4.5mm Blue Pin, 7.4mm Barrel'
+                              : 'e.g. USB-C 3.2, HDMI 2.0, DisplayPort 1.4'
+                          }
+                          value={formData.connectivityPorts}
+                          onChange={handleChange}
+                          className="form-control"
+                        />
+                      )}
+                    </div>
+                  </>
+                )}
 
                 <div className="form-group">
                   <label className="form-label">Included Accessories & Cables</label>
@@ -4133,6 +4280,9 @@ export default function Addasset({
                 )}
                 {activeCategory === 'mobile' && (
                   <div><strong>Mobile Specs:</strong> {formData.deviceType} • {formData.deviceType === 'Keypad Phone' ? `${formData.simType} • Battery: ${formData.batteryCapacity}` : formData.mobileOs} {formData.imeiNumber ? `• IMEI: ${formData.imeiNumber}` : ''}</div>
+                )}
+                {activeCategory === 'other' && (formData.deviceType === 'HDD' || formData.deviceType === 'SSD') && (
+                  <div><strong>Storage Specs:</strong> {[formData.deviceType === 'HDD' ? `${formData.hddType || 'Unspecified'} HDD` : 'SSD', formData.storageCapacity, formData.storageInterface, formData.storageFormFactor].filter(Boolean).join(' • ')}</div>
                 )}
                 {formData.peripheralsList && formData.peripheralsList.length > 0 && (
                   <div style={{ marginTop: '0.35rem', color: '#a5b4fc' }}>

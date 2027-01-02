@@ -27,6 +27,7 @@ const SITE_ALIASES = new Map([
   ['main', 'Baisgodam'],
   ['main plant', 'Baisgodam'],
   ['vitromed', 'Baisgodam'],
+  ['vitromed bg', 'Baisgodam'],
   ['sitapura', 'Sitapura'],
   ['sit', 'Sitapura'],
   ['sitapura plant', 'Sitapura'],

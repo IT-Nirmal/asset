@@ -40,17 +40,19 @@ const CATEGORY_DEVICE_TYPE_MAP = {
   'assets-servers': ['Server', 'Rack Server', 'Tower Server', 'Blade Server', 'Storage Server', 'Storage Server / NAS'],
   'assets-monitors': ['Monitor', 'TV Display', 'Interactive Display / Signage', 'Projector', 'Digital Display'],
   'assets-network': ['Network Switch', 'Router / Gateway', 'Firewall', 'Wireless Access Point', 'Switch', 'Router', 'Access Point', 'Network Appliance', 'Network Infrastructure'],
-  'assets-cctv': ['IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
+  'assets-cctv': ['CCTV IP Camera', 'CCTV HD Camera', 'IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
   'assets-printers': ['Printer', 'Scanner', 'Multi-Function Copier', 'Barcode / Label Printer'],
   'assets-tablets': ['Tablet', 'Smartphone', 'Keypad Phone', 'Feature Phone', 'Keypad Mobile', 'Mobile Phone', 'Barcode Terminal / PDA'],
   'assets-power': ['UPS / Inverter', 'UPS / Inverter Battery', 'Battery Bank / Rack', 'PDU / Power Distribution', 'Voltage Stabilizer / Servo', 'Biometric Attendance Device', 'UPS', 'Inverter', 'Battery Bank', 'PDU', 'Stabilizer', 'Power & Infrastructure'],
-  'assets-peripherals': ['Mouse', 'USB Mouse', 'Wireless Mouse', 'Keyboard', 'USB Keyboard', 'Wireless Keyboard', 'Headphone', 'Headset', 'Earphone', 'Power Adapter / Charger', 'Display / Video Adapter', 'USB-C Hub / Multiport Adapter', 'External Storage / Backup Drive', 'Webcam / Conference System', 'Other'],
+  'assets-peripherals': ['Mouse', 'USB Mouse', 'Wireless Mouse', 'Keyboard', 'USB Keyboard', 'Wireless Keyboard', 'Headphone', 'Headset', 'Earphone', 'HDD', 'SSD', 'Power Adapter / Charger', 'Display / Video Adapter', 'USB-C Hub / Multiport Adapter', 'External Storage / Backup Drive', 'Webcam / Conference System', 'Other'],
   'Laptop': ['Laptop'],
   'Desktop': ['Desktop', 'All in One Desktop', 'Workstation'],
   'Server': ['Server', 'Rack Server', 'Tower Server', 'Blade Server', 'Storage Server', 'Storage Server / NAS'],
   'Monitor': ['Monitor', 'TV Display', 'Interactive Display / Signage', 'Projector', 'Digital Display'],
   'Network Switch': ['Network Switch', 'Router / Gateway', 'Firewall', 'Wireless Access Point', 'Switch', 'Router', 'Access Point', 'Network Appliance', 'Network Infrastructure'],
-  'CCTV Camera': ['IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
+  'CCTV Camera': ['CCTV IP Camera', 'CCTV HD Camera', 'IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
+  'CCTV HD Camera': ['CCTV IP Camera', 'CCTV HD Camera', 'IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
+  'CCTV IP Camera': ['CCTV IP Camera', 'CCTV HD Camera', 'IP Camera', 'CCTV Camera', 'NVR', 'DVR', 'CCTV Monitor', 'CCTV Storage', 'Video Doorbell', 'CCTV', 'CCTV & Surveillance'],
   'Printer': ['Printer', 'Scanner', 'Multi-Function Copier', 'Barcode / Label Printer'],
   'Tablet': ['Tablet', 'Smartphone', 'Keypad Phone', 'Feature Phone', 'Keypad Mobile', 'Mobile Phone', 'Barcode Terminal / PDA'],
   'Power & Infrastructure': ['UPS / Inverter', 'UPS / Inverter Battery', 'Battery Bank / Rack', 'PDU / Power Distribution', 'Voltage Stabilizer / Servo', 'Biometric Attendance Device', 'UPS', 'Inverter', 'Battery Bank', 'PDU', 'Stabilizer', 'Power & Infrastructure'],
@@ -80,6 +82,11 @@ function matchesCategoryFilter(item, categoryFilter) {
     const isNetPcGroup = (item.pcGroup || '').toLowerCase().includes('network');
     return isNetCategory || isNetType || isNetPcGroup;
   }
+  if (categoryFilter === 'assets-printers') {
+    const isPrinterCat = (item.category || '').toLowerCase().includes('printer') || (item.category || '').toLowerCase().includes('imaging');
+    const isPrinterType = CATEGORY_DEVICE_TYPE_MAP['assets-printers'].includes(item.deviceType);
+    return isPrinterCat || isPrinterType;
+  }
   if (categoryFilter === 'assets-power' || categoryFilter === 'Power & Infrastructure') {
     const isPowerCat = (item.category || '').toLowerCase().includes('power');
     const isPowerType = ['ups', 'inverter', 'battery', 'pdu', 'stabilizer', 'servo', 'biometric'].some((t) => (item.deviceType || '').toLowerCase().includes(t));
@@ -87,7 +94,7 @@ function matchesCategoryFilter(item, categoryFilter) {
   }
   if (categoryFilter === 'assets-peripherals') {
     const isOtherCat = (item.category || '').toLowerCase() === 'other' || (item.category || '').toLowerCase() === 'other hardware';
-    const isPeriphType = ['mouse', 'keyboard', 'headphone', 'headset', 'earphone', 'adapter', 'charger', 'hub', 'webcam', 'drive'].some((t) => (item.deviceType || '').toLowerCase().includes(t));
+    const isPeriphType = ['mouse', 'keyboard', 'headphone', 'headset', 'earphone', 'hdd', 'ssd', 'adapter', 'charger', 'hub', 'webcam', 'drive'].some((t) => (item.deviceType || '').toLowerCase().includes(t));
     return isOtherCat || isPeriphType;
   }
   const allowed = CATEGORY_DEVICE_TYPE_MAP[categoryFilter];
@@ -281,6 +288,7 @@ export default function AssetTable({
           item.hddModel,
           item.billNo,
           item.invoiceNo,
+          item.inwardNumber,
           item.indentNo,
           item.po,
           item.vendorName,
